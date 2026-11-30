@@ -6,7 +6,7 @@
 
 ## 协议面
 
-协议 `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=basic`，能力声明 `system:read` + `system:admin`。12 个业务方法：`list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`，方法名必须带 `container.` 域前缀。`container.exec` / `shell` / `attach` 明确不提供（ADR-0018），命中即在触达 docker 前返回 `E_UNSUPPORTED`。握手的 stdout 留给协议帧，日志一律写 stderr。
+协议 `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`，能力声明 `system:read` + `system:admin`。12 个业务方法：`list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`，方法名必须带 `container.` 域前缀。`container.exec` / `shell` / `attach` 明确不提供（ADR-0018），命中即在触达 docker 前返回 `E_UNSUPPORTED`。握手的 stdout 留给协议帧，日志一律写 stderr。
 
 ## 核心能力
 
@@ -18,7 +18,7 @@
 
 ## 构建与验证
 
-日常验证用本地 `make check`（gofmt → go vet → go test -timeout 200s）；发布前 `make dist` 连跑两次核对 sha256 一致。GitHub Actions 只手动触发（`workflow_dispatch`），Gitea Actions 按版本 tag 触发。`depth_level=basic`：核心路径可用，边界用例与故障注入延 v1.1，属定位而非功能降级。
+日常验证用本地 `make check`（gofmt → go vet → go test -timeout 200s）；发布前 `make dist` 连跑两次核对 sha256 一致。GitHub Actions 只手动触发（`workflow_dispatch`），Gitea Actions 按版本 tag 触发。`depth_level=production`：核心路径与边界用例、故障注入均达生产判据（G-20 判据①/②已满足）。
 
 ## 相关链接
 

@@ -6,7 +6,7 @@ Ce plugin gère les conteneurs existants via la CLI `docker` installée sur l’
 
 ## Surface du protocole
 
-Protocole `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=basic`, capacités `system:read` + `system:admin`. Douze méthodes métier : `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, toutes avec le préfixe de domaine `container.`. `container.exec` / `shell` / `attach` sont explicitement absents (ADR-0018) et renvoient `E_UNSUPPORTED` avant tout accès à docker. La sortie standard du handshake est réservée aux trames ; les journaux vont sur stderr.
+Protocole `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=production`, capacités `system:read` + `system:admin`. Douze méthodes métier : `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, toutes avec le préfixe de domaine `container.`. `container.exec` / `shell` / `attach` sont explicitement absents (ADR-0018) et renvoient `E_UNSUPPORTED` avant tout accès à docker. La sortie standard du handshake est réservée aux trames ; les journaux vont sur stderr.
 
 ## Fonctionnalités clés
 
@@ -18,7 +18,7 @@ La liste de refus et les paramètres d’évasion (exec / shell / attach) renvoi
 
 ## Compilation et vérification
 
-La vérification quotidienne utilise `make check` en local (gofmt → go vet → go test -timeout 200s) ; avant publication, `make dist` deux fois avec sha256 identique. GitHub Actions est déclenché manuellement (`workflow_dispatch`), tandis que Gitea Actions se déclenche sur les tags de version. `depth_level=basic` : les chemins principaux fonctionnent, les cas limites et l’injection de fautes sont reportés à v1.1 — un choix de positionnement, pas une régression fonctionnelle.
+La vérification quotidienne utilise `make check` en local (gofmt → go vet → go test -timeout 200s) ; avant publication, `make dist` deux fois avec sha256 identique. GitHub Actions est déclenché manuellement (`workflow_dispatch`), tandis que Gitea Actions se déclenche sur les tags de version. `depth_level=production` : les chemins principaux, les cas limites et l’injection de fautes satisfont les critères de production (critères ①/② de G-20 satisfaits).
 
 ## Liens connexes
 

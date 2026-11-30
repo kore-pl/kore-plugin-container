@@ -6,7 +6,7 @@ Este complemento gestiona contenedores existentes mediante la CLI `docker` insta
 
 ## Superficie del protocolo
 
-Protocolo `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=basic`, capacidades `system:read` + `system:admin`. Doce métodos de negocio: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, todos con el prefijo de dominio `container.`. `container.exec` / `shell` / `attach` no se ofrecen explícitamente (ADR-0018) y devuelven `E_UNSUPPORTED` antes de tocar docker. La salida estándar del handshake se reserva para tramas; los registros van a stderr.
+Protocolo `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=production`, capacidades `system:read` + `system:admin`. Doce métodos de negocio: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, todos con el prefijo de dominio `container.`. `container.exec` / `shell` / `attach` no se ofrecen explícitamente (ADR-0018) y devuelven `E_UNSUPPORTED` antes de tocar docker. La salida estándar del handshake se reserva para tramas; los registros van a stderr.
 
 ## Funcionalidades principales
 
@@ -18,7 +18,7 @@ La lista de denegación y los parámetros de escape (exec / shell / attach) devu
 
 ## Compilación y verificación
 
-La verificación diaria usa `make check` local (gofmt → go vet → go test -timeout 200s); antes de publicar, ejecuta `make dist` dos veces y confirma sha256 idéntico. GitHub Actions solo se dispara manualmente (`workflow_dispatch`), mientras Gitea Actions se dispara por tag de versión. `depth_level=basic`: las rutas principales funcionan; los casos límite y la inyección de fallos se posponen a v1.1, es una decisión de posicionamiento, no una degradación funcional.
+La verificación diaria usa `make check` local (gofmt → go vet → go test -timeout 200s); antes de publicar, ejecuta `make dist` dos veces y confirma sha256 idéntico. GitHub Actions solo se dispara manualmente (`workflow_dispatch`), mientras Gitea Actions se dispara por tag de versión. `depth_level=production`: las rutas principales, los casos límite y la inyección de fallos cumplen los criterios de producción (criterios ①/② de G-20 satisfechos).
 
 ## Enlaces relacionados
 

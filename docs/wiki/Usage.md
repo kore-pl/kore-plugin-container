@@ -2,7 +2,7 @@
 
 ## 协议面
 
-协议 `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=basic`，能力声明 `system:read` + `system:admin`。12 个业务方法：`list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`，方法名必须带 `container.` 域前缀。`container.exec` / `shell` / `attach` 明确不提供（ADR-0018），命中即在触达 docker 前返回 `E_UNSUPPORTED`。握手的 stdout 留给协议帧，日志一律写 stderr。
+协议 `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`，能力声明 `system:read` + `system:admin`。12 个业务方法：`list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`，方法名必须带 `container.` 域前缀。`container.exec` / `shell` / `attach` 明确不提供（ADR-0018），命中即在触达 docker 前返回 `E_UNSUPPORTED`。握手的 stdout 留给协议帧，日志一律写 stderr。
 
 ## 核心能力
 

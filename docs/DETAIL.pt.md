@@ -6,7 +6,7 @@ Este plugin gerencia contêineres existentes pela CLI `docker` instalada no host
 
 ## Superfície do protocolo
 
-Protocolo `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=basic`, capacidades `system:read` + `system:admin`. Doze métodos de negócio: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, todos com o prefixo de domínio `container.`. `container.exec` / `shell` / `attach` não são oferecidos explicitamente (ADR-0018) e retornam `E_UNSUPPORTED` antes de tocar no docker. O stdout do handshake é reservado para quadros; os logs vão para stderr.
+Protocolo `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=production`, capacidades `system:read` + `system:admin`. Doze métodos de negócio: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, todos com o prefixo de domínio `container.`. `container.exec` / `shell` / `attach` não são oferecidos explicitamente (ADR-0018) e retornam `E_UNSUPPORTED` antes de tocar no docker. O stdout do handshake é reservado para quadros; os logs vão para stderr.
 
 ## Funcionalidades principais
 
@@ -18,7 +18,7 @@ A lista de negação e os parâmetros de escape (exec / shell / attach) retornam
 
 ## Build e verificação
 
-A verificação diária usa `make check` local (gofmt → go vet → go test -timeout 200s); antes do lançamento, `make dist` duas vezes com sha256 idêntico. GitHub Actions é disparado apenas manualmente (`workflow_dispatch`), enquanto Gitea Actions dispara por tag de versão. `depth_level=basic`: os caminhos principais funcionam; casos limite e injeção de falhas ficam para v1.1 — uma decisão de posicionamento, não uma degradação funcional.
+A verificação diária usa `make check` local (gofmt → go vet → go test -timeout 200s); antes do lançamento, `make dist` duas vezes com sha256 idêntico. GitHub Actions é disparado apenas manualmente (`workflow_dispatch`), enquanto Gitea Actions dispara por tag de versão. `depth_level=production`: caminhos principais, casos limite e injeção de falhas atendem aos critérios de produção (critérios ①/② do G-20 atendidos).
 
 ## Links relacionados
 

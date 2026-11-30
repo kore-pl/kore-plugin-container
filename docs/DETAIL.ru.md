@@ -6,7 +6,7 @@
 
 ## Поверхность протокола
 
-Протокол `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=basic`, возможности `system:read` + `system:admin`. Двенадцать бизнес-методов: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, все с префиксом домена `container.`. `container.exec` / `shell` / `attach` намеренно не предоставляются (ADR-0018) и возвращают `E_UNSUPPORTED` до обращения к docker. stdout handshake зарезервирован для кадров; логи идут в stderr.
+Протокол `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=production`, возможности `system:read` + `system:admin`. Двенадцать бизнес-методов: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, все с префиксом домена `container.`. `container.exec` / `shell` / `attach` намеренно не предоставляются (ADR-0018) и возвращают `E_UNSUPPORTED` до обращения к docker. stdout handshake зарезервирован для кадров; логи идут в stderr.
 
 ## Основные возможности
 
@@ -18,7 +18,7 @@
 
 ## Сборка и проверка
 
-Ежедневная проверка — локальный `make check` (gofmt → go vet → go test -timeout 200s); перед выпуском `make dist` дважды с совпадающим sha256. GitHub Actions запускается вручную (`workflow_dispatch`), Gitea Actions — по тегам версий. `depth_level=basic`: основные пути работают, граничные случаи и внедрение отказов отложены до v1.1 — это позиционирование, а не функциональное понижение.
+Ежедневная проверка — локальный `make check` (gofmt → go vet → go test -timeout 200s); перед выпуском `make dist` дважды с совпадающим sha256. GitHub Actions запускается вручную (`workflow_dispatch`), Gitea Actions — по тегам версий. `depth_level=production`: основные пути, граничные случаи и внедрение отказов соответствуют производственным критериям (критерии ①/② G-20 выполнены).
 
 ## Связанные ссылки
 

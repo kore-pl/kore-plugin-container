@@ -6,7 +6,7 @@ This plugin manages existing containers through the host’s installed `docker` 
 
 ## Protocol surface
 
-Protocol `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=basic`, capabilities `system:read` + `system:admin`. Twelve business methods: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, all requiring the `container.` domain prefix. `container.exec` / `shell` / `attach` are explicitly not offered (ADR-0018) and return `E_UNSUPPORTED` before docker is touched. Handshake stdout is reserved for protocol frames; logs always go to stderr.
+Protocol `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=production`, capabilities `system:read` + `system:admin`. Twelve business methods: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, all requiring the `container.` domain prefix. `container.exec` / `shell` / `attach` are explicitly not offered (ADR-0018) and return `E_UNSUPPORTED` before docker is touched. Handshake stdout is reserved for protocol frames; logs always go to stderr.
 
 ## Core capabilities
 
@@ -18,7 +18,7 @@ The deny-list and escape parameters (exec / shell / attach) return `E_UNSUPPORTE
 
 ## Build and verification
 
-Daily verification uses local `make check` (gofmt → go vet → go test -timeout 200s); before release run `make dist` twice and confirm identical sha256. GitHub Actions is manual-only (`workflow_dispatch`), while Gitea Actions triggers on version tags. `depth_level=basic`: core paths are usable, boundary cases and fault injection are deferred to v1.1 — a positioning choice, not a functional downgrade.
+Daily verification uses local `make check` (gofmt → go vet → go test -timeout 200s); before release run `make dist` twice and confirm identical sha256. GitHub Actions is manual-only (`workflow_dispatch`), while Gitea Actions triggers on version tags. `depth_level=production`: core paths, boundary cases and fault injection all meet the production criteria (G-20 criteria ①/② satisfied).
 
 ## Related links
 

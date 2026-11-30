@@ -6,7 +6,7 @@ Dieses Plugin verwaltet vorhandene Container über die auf dem Host installierte
 
 ## Protokollfläche
 
-Protokoll `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=basic`, Fähigkeiten `system:read` + `system:admin`. Zwölf Geschäftsmethoden: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, alle mit dem Domain-Präfix `container.`. `container.exec` / `shell` / `attach` werden bewusst nicht angeboten (ADR-0018) und geben `E_UNSUPPORTED` zurück, bevor docker erreicht wird. Die stdout des Handshakes ist für Rahmen reserviert; Protokolle gehen nach stderr.
+Protokoll `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=production`, Fähigkeiten `system:read` + `system:admin`. Zwölf Geschäftsmethoden: `list` / `inspect` / `logs` / `stats` / `health` / `images` / `pull` / `rmi` / `update` / `start` / `stop` / `restart`, alle mit dem Domain-Präfix `container.`. `container.exec` / `shell` / `attach` werden bewusst nicht angeboten (ADR-0018) und geben `E_UNSUPPORTED` zurück, bevor docker erreicht wird. Die stdout des Handshakes ist für Rahmen reserviert; Protokolle gehen nach stderr.
 
 ## Kernfunktionen
 
@@ -18,7 +18,7 @@ Die Ablehnungsliste und Escape-Parameter (exec / shell / attach) geben `E_UNSUPP
 
 ## Build und Verifizierung
 
-Die tägliche Prüfung nutzt lokales `make check` (gofmt → go vet → go test -timeout 200s); vor dem Release `make dist` zweimal mit identischem sha256. GitHub Actions wird nur manuell ausgelöst (`workflow_dispatch`), Gitea Actions bei Versions-Tags. `depth_level=basic`: Kernpfade funktionieren, Grenzfälle und Fehlerinjektion sind auf v1.1 verschoben — eine Positionierung, kein funktionaler Rückschritt.
+Die tägliche Prüfung nutzt lokales `make check` (gofmt → go vet → go test -timeout 200s); vor dem Release `make dist` zweimal mit identischem sha256. GitHub Actions wird nur manuell ausgelöst (`workflow_dispatch`), Gitea Actions bei Versions-Tags. `depth_level=production`: Kernpfade, Grenzfälle und Fehlerinjektion erfüllen die Produktionskriterien (G-20-Kriterien ①/② erfüllt).
 
 ## Verwandte Links
 
