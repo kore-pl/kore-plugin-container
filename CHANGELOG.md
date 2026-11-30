@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.2 (2026-11-30)
+
+- test(boundary): 新增 `tests/boundary/` 五个文件（公共夹具 + 异常输入 / 权限 / 资源耗尽 / 并发四类边界），
+  覆盖方法名域、params 形状、容器 ID 1..128、logs tail 1..2000、since 64、stop timeout 0..300、
+  update 内存 6MiB..1TiB 与 CPU 0.01..1024、镜像引用 255、exec denylist 与 root confirm、
+  保护名单名称/完整 ID/短 ID 命中拒绝、非 linux 全量 E_UNSUPPORTED；含 `t.Parallel`、`go func`、`sync.WaitGroup` 并发证据。
+- chore(depth_level): `basic` → `production`，补齐 G-20 判据①要求的边界用例（fault 已达标）。
+- chore(release): 版本 bump 0.6.1 → 0.6.2（仅测试与深度等级，patch）。
+
 ## 0.6.1 (2026-11-25)
 
 - docs(l10n): 新增 zh/en/es/fr/de/ru/pt 七语 locale 与 docs/DETAIL 文档，README 顶部加语言切换行（无日语、无 ja 文件）
