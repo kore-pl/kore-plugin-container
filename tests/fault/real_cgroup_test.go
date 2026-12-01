@@ -68,7 +68,9 @@ func TestRealDockerCLICgroupOom(t *testing.T) {
 		"复现命令：安装 systemd-journald（journalctl 为标准组件）后重试")
 	ensureUserSessionEnv(t)
 
-	unitBase := fmt.Sprintf("kore-ct-oom-%d-%d", os.Getpid(), time.Now().UnixNano())
+	// 统一命名：前缀与其它 fault 仓对齐，可枚举、可清理；pid+纳秒仍保证并发唯一。
+	unitBase := newFaultScopeUnit("oom")
+	registerFaultScopeCleanup(t, unitBase)
 	stopUnit := stopScopeUnit(t)
 
 	// 可用性预检：同一形态的替身链直接真跑一次最小 OOM（不经生产 Client），
@@ -274,6 +276,9 @@ func stopScopeUnit(t *testing.T) func(string) {
 	}
 	return func(fullUnit string) {
 		_ = exec.Command(systemctl, "--user", "stop", fullUnit).Run()
+		// stop 只停单元，不清 failed 记账；OOM 产物必须 reset-failed 才算收干净。
+		// 幂等，失败不影响用例判定（收尾属基础设施，不是故障断言的一部分）。
+		resetFailedFaultScope(fullUnit)
 	}
 }
 
