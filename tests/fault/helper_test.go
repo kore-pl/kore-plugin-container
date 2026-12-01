@@ -3,7 +3,8 @@
 // Package fault 对 container 插件做故障注入：进程内用例把可控执行面替换为返回
 // FaultError 的实现，断言十二个方法把执行面故障映射成结构化协议错误码；真实用例
 // （real_*_test.go，KORE_REAL_FAULT=1 门控）覆盖真实 docker daemon 不可达、真实容器
-// 停机与真实 docker CLI 子进程 SIGKILL。
+// 停机、真实 docker CLI 子进程 SIGKILL、真实 docker CLI 超时回收与真实 cgroup 内存
+// 限额 OOM。
 package fault
 
 import (

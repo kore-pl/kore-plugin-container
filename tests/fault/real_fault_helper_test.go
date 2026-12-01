@@ -2,9 +2,10 @@
 
 // 真实故障套件（task-138）的公共夹具：环境门控、skip 打印、真实 docker 调用与小工具。
 //
-// 容器插件的执行面是本机 docker CLI，真实故障落在三个边界上：daemon 不可达
+// 容器插件的执行面是本机 docker CLI，真实故障落在五个边界上：daemon 不可达
 // （错误 DOCKER_HOST）、真实容器停机（alpine 运行中被 stop）、docker CLI 子进程
-// 被 SIGKILL。三类都由 KORE_REAL_FAULT=1 门控：未开启时 `go test ./tests/fault/...`
+// 被 SIGKILL、docker CLI 子进程超时被生产预算终止并回收、systemd 用户 scope 内存
+// 限额下的内核 OOM。五类都由 KORE_REAL_FAULT=1 门控：未开启时 `go test ./tests/fault/...`
 // 只跑进程内注入用例，真实用例逐条打印 skip 原因后跳过——skip 不是通过，真实注入由
 // `KORE_REAL_FAULT=1 go test -count=1 ./tests/fault/...` 单独验收。
 package fault
@@ -166,4 +167,33 @@ func writeDockerShim(t *testing.T, body string) string {
 		t.Fatalf("写入 docker 替身 %s 失败：%v", path, err)
 	}
 	return path
+}
+
+// mustReadPid 读取替身写下的自身 PID 文件（单行整数），解析失败即失败。
+func mustReadPid(t *testing.T, pidFile string) int {
+	t.Helper()
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("读取替身 PID 文件 %s 失败：%v", pidFile, err)
+	}
+	var pid int
+	text := strings.TrimSpace(string(data))
+	if _, err := fmt.Sscanf(text, "%d", &pid); err != nil || pid <= 0 {
+		t.Fatalf("替身 PID 文件内容不是合法 PID：%q（%v）", text, err)
+	}
+	return pid
+}
+
+// waitProcGone 轮询 /proc/<pid>，确认进程已真正消失（不是僵尸残留）；
+// 预算内消失返回 true，否则 false（调用方负责失败断言）。
+func waitProcGone(pid int, budget time.Duration) bool {
+	deadline := time.Now().Add(budget)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); os.IsNotExist(err) {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_, err := os.Stat(fmt.Sprintf("/proc/%d", pid))
+	return os.IsNotExist(err)
 }
