@@ -100,7 +100,7 @@ func TestRealDockerCLICgroupOom(t *testing.T) {
 		"#!/bin/sh\nprintf started > %q\necho $$ > %q\nHOG=$(head -c %d /dev/zero | tr '\\0' 'A')\nprintf clean > %q\n",
 		marker, pidFile, realCgroupHogBytes, cleanFile))
 	wrapper := writeDockerShim(t, fmt.Sprintf(
-		"#!/bin/sh\nexec %s --user --scope --unit=%s -p MemoryMax=%s -p MemorySwapMax=0 -p OOMPolicy=continue -- %s \"$@\"\n",
+		"#!/bin/sh\nexec %s --user --collect --scope --unit=%s -p MemoryMax=%s -p MemorySwapMax=0 -p OOMPolicy=continue -- %s \"$@\"\n",
 		systemdRun, realUnit, realCgroupMemoryMax, hog))
 	stopUnit(realUnit + ".scope") // 失败路径兜底：测试结束时强制清理真实 scope。
 
@@ -202,7 +202,7 @@ func runCgroupOomProbe(t *testing.T, systemdRun, unit string) oomProbeResult {
 		realCgroupHogBytes,
 		filepath.Join(evidenceDir, "probe-clean")))
 	wrapper := writeDockerShim(t, fmt.Sprintf(
-		"#!/bin/sh\nexec %s --user --scope --unit=%s -p MemoryMax=%s -p MemorySwapMax=0 -p OOMPolicy=continue -- %s \"$@\"\n",
+		"#!/bin/sh\nexec %s --user --collect --scope --unit=%s -p MemoryMax=%s -p MemorySwapMax=0 -p OOMPolicy=continue -- %s \"$@\"\n",
 		systemdRun, unit, realCgroupMemoryMax, hog))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
