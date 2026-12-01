@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.3 (2026-12-01)
+
+- fix(errors): docker 连接失败族从 3 条旧文案补齐为 **5 类**——经典 CLI（`Cannot connect to the Docker
+  daemon ...`）、经典问句（`Is the docker daemon running?`）、Desktop/context（`docker daemon is not
+  running`）、docker 29+ 新 CLI（`failed to connect to the docker API ...`，含 socket 路径不存在与主机名
+  解析失败）、旧版 HTTP 客户端包装（`error during connect: ...`）。五类统一 `E_UNSUPPORTED` +
+  `detail.reason=docker_missing`，并给出可操作提示（启动 dockerd、检查 `DOCKER_HOST` / `docker context` /
+  主机名解析、远程 daemon 查网络与 TLS），同时保留 CLI 原文；不再让 docker 29 的缺失 socket 落到通用
+  `E_UPSTREAM`。
+- fix(errors): 契约边界不变——`permission denied` + docker.sock 仍优先返回 `E_NEED_ROOT`（ADR-0018），
+  超时 / SIGKILL / daemon 业务错误 / 镜像仓库 DNS 失败 / 容器内应用 `connection refused` 仍为
+  `E_UPSTREAM`（裸的 `connection refused` / `no such host` 刻意不入连接失败族，避免误判容器输出）。
+- test(fault): `real_daemon_test.go` 的 `unix_socket_missing` 收紧为硬断言 `E_UNSUPPORTED` +
+  `detail.reason=docker_missing` + 保留 docker 29 新文案原文（原口径接受 `E_UPSTREAM`，属生产分类缺口）；
+  新增连接失败族正/反向单测（含权限分支优先级与误判防护）。
+- chore(release): 版本 bump 0.6.2 → 0.6.3（patch：仅错误分类与测试，无协议/方法面变更）。
+
 ## 0.6.2 (2026-11-30)
 
 - test(boundary): 新增 `tests/boundary/` 五个文件（公共夹具 + 异常输入 / 权限 / 资源耗尽 / 并发四类边界），

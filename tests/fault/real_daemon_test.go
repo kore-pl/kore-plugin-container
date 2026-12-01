@@ -9,8 +9,9 @@
 //     docker daemon running?"，生产 classify 映射为 E_UNSUPPORTED + detail.reason=docker_missing；
 //   - 陈旧 unix socket（socket 文件在、无守护进程监听）：同样命中旧文案，映射同上；
 //   - 缺失的 unix socket：docker 29 CLI 报 "failed to connect to the docker API ..."，
-//     与旧文案不同，生产 classify 落到 E_UPSTREAM——本用例要求它仍是「无结果体 + 可读
-//     原文 + 保留路径」，具体码差异记入验收报告，不静默放宽成「有错就算过」。
+//     该新文案同属 daemon 连接失败族（5 类之一），生产 classify 必须同样映射
+//     E_UNSUPPORTED + detail.reason=docker_missing；本用例硬断言错误码与 reason，
+//     不再接受「任意错误码、有原文就算过」的旧口径（2026-12-01 契约修正）。
 package fault
 
 import (
@@ -78,33 +79,12 @@ func TestRealDockerDaemonUnavailable(t *testing.T) {
 		t.Setenv("DOCKER_HOST", "unix://"+socket)
 
 		raw, perr := callContainer("container.images", `{}`, opts)
-		if perr == nil {
-			t.Fatalf("缺失 unix socket 时 container.images 返回成功：%s", raw)
+		requireDaemonUnavailable(t, raw, perr, pluginapi.E_UNSUPPORTED, socket)
+		if reason := containerErrorReason(t, perr); reason != "docker_missing" {
+			t.Fatalf("detail.reason=%q，期望 docker_missing（message=%q）", reason, perr.Message)
 		}
-		if raw != nil {
-			t.Fatalf("daemon 不可达时不应带结果体：%s", raw)
-		}
-		switch perr.Code {
-		case pluginapi.E_UNSUPPORTED:
-			if reason := containerErrorReason(t, perr); reason != "docker_missing" {
-				t.Fatalf("E_UNSUPPORTED 的 detail.reason=%q，期望 docker_missing（message=%q）",
-					reason, perr.Message)
-			}
-		case pluginapi.E_UPSTREAM:
-			// docker 29 CLI 的新文案不在生产 classify 的旧关键词里；真实映射差异由验收
-			// 报告披露，不在测试里假装它已经是 E_UNSUPPORTED，也不放宽到任意错误码。
-		default:
-			t.Fatalf("错误码=%q，期望 E_UNSUPPORTED 或 E_UPSTREAM（message=%q）", perr.Code, perr.Message)
-		}
-		if !strings.Contains(perr.Message, socket) {
-			t.Fatalf("错误信息未保留真实 socket 路径 %q：%q", socket, perr.Message)
-		}
-		lower := strings.ToLower(perr.Message)
-		if !strings.Contains(lower, "daemon") && !strings.Contains(lower, "docker api") {
-			t.Fatalf("错误信息未点名 daemon 连接失败，可读性不足：%q", perr.Message)
-		}
-		if strings.Contains(perr.Message, "超时") {
-			t.Fatalf("daemon 不可达落到超时分支（连接失败应当立即返回）：%q", perr.Message)
+		if !strings.Contains(strings.ToLower(perr.Message), "failed to connect to the docker api") {
+			t.Fatalf("错误信息未保留 docker 29 新文案原文（failed to connect to the docker API）：%q", perr.Message)
 		}
 		t.Logf("真实 daemon 不可达证据（unix://%s）：container.images 返回 %s（%q），结果体为空",
 			socket, perr.Code, perr.Message)

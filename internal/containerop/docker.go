@@ -261,6 +261,39 @@ func timeoutError(timeout time.Duration) error {
 	return opErrorf(pluginapi.E_UPSTREAM, "docker 命令超时（%s），已终止", timeout)
 }
 
+// dockerConnectFailureSignatures 是 docker CLI「与 daemon 建立连接失败」的 5 类文案族（小写子串匹配）。
+// 覆盖经典/新版 CLI、unix/TCP 端点、Desktop/context 与旧版 HTTP 客户端包装；五族统一映射
+// E_UNSUPPORTED + detail.reason=docker_missing，前端据此展示「启动 docker」而不是通用上游错误。
+//
+// 刻意不收录裸的 "connection refused" / "no such host"：它们也可能出现在 container.exec 透传的
+// 容器内应用 stderr 里，只有带 docker 语境的完整文案才算 daemon 连接失败（避免把业务错误误判为
+// docker 缺失）。permission denied 也不入表：它优先级更高，按 ADR-0018 映射 E_NEED_ROOT。
+var dockerConnectFailureSignatures = []string{
+	"cannot connect to the docker daemon", // A 经典 CLI：陈旧 unix socket / TCP 端点拒绝
+	"is the docker daemon running",        // B 经典问句：部分包装输出只保留问句
+	"docker daemon is not running",        // C Docker Desktop / docker context 文案
+	"failed to connect to the docker api", // D docker 29+：socket 路径不存在 / 主机名解析失败
+	"error during connect",                // E 旧版 HTTP 客户端包装：dial unix/tcp 失败
+}
+
+// isDockerConnectFailure 判断 stderr（已转小写）是否属于 5 类 daemon 连接失败文案。
+func isDockerConnectFailure(lower string) bool {
+	for _, signature := range dockerConnectFailureSignatures {
+		if strings.Contains(lower, signature) {
+			return true
+		}
+	}
+	return false
+}
+
+// dockerConnectFailureMessage 生成 daemon 连接失败的可操作提示，并保留 CLI 原文便于排障。
+// 不引导加入 docker 组（等价 root，绕过 ADR-0018 提权通道），权限面由 E_NEED_ROOT 单独承载。
+func dockerConnectFailureMessage(text string) string {
+	return "Docker daemon 不可达：请启动 dockerd（常见发行版 `systemctl start docker`，rootless 用 " +
+		"`systemctl --user start docker`），并确认 `DOCKER_HOST` 指向的端点可连通、主机名可解析、" +
+		"`docker context` 选择正确；远程 daemon 还需检查网络与 TLS 配置（" + truncateRunes(text, 300) + "）"
+}
+
 // execError 把 CLI 启动/执行失败映射为协议错误；stderr 先清洗再截断。
 func (c *Client) execError(err error, stderr string) error {
 	var execErr *exec.Error
@@ -283,11 +316,8 @@ func (c *Client) execError(err error, stderr string) error {
 		// 这里只说清「需要什么访问权」，授权方式交给内核通道或管理员按最小权限决定。
 		return opErrorf(pluginapi.E_NEED_ROOT,
 			"无权访问 Docker socket：容器操作需要宿主 root 权限访问 Docker socket；请由管理员通过内核提权通道（root_actions）授权后重试，或按最小权限原则自行配置（%s）", truncateRunes(text, 300))
-	case strings.Contains(lower, "cannot connect to the docker daemon"),
-		strings.Contains(lower, "is the docker daemon running"),
-		strings.Contains(lower, "docker daemon is not running"):
-		return opErrorf(pluginapi.E_UNSUPPORTED,
-			"Docker daemon 不可达：请确认 dockerd 已启动，且当前用户可访问 docker socket（%s）", truncateRunes(text, 300))
+	case isDockerConnectFailure(lower):
+		return opErrorf(pluginapi.E_UNSUPPORTED, "%s", dockerConnectFailureMessage(text))
 	case strings.Contains(lower, "no such container"), strings.Contains(lower, "no such object"),
 		strings.Contains(lower, "no such image"), strings.Contains(lower, "manifest unknown"):
 		return opErrorf(pluginapi.E_NOTFOUND, "容器或镜像不存在（%s）", truncateRunes(text, 300))
