@@ -1,8 +1,9 @@
 //go:build linux
 
-// Package fault 对 container 插件做四类故障注入（kill / timeout / disk / cgroup）：
-// 每个用例把可控执行面替换为始终返回 FaultError 的实现，断言十二个方法都把执行面
-// 故障映射成结构化协议错误码，而不是 panic 或伪成功。
+// Package fault 对 container 插件做故障注入：进程内用例把可控执行面替换为返回
+// FaultError 的实现，断言十二个方法把执行面故障映射成结构化协议错误码；真实用例
+// （real_*_test.go，KORE_REAL_FAULT=1 门控）覆盖真实 docker daemon 不可达、真实容器
+// 停机与真实 docker CLI 子进程 SIGKILL。
 package fault
 
 import (
