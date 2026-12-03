@@ -1,6 +1,10 @@
 package main
 
-import "github.com/pengtang1024/kore-plugin-container/internal/containerop"
+import (
+	"context"
+
+	"github.com/pengtang1024/kore-plugin-container/internal/containerop"
+)
 
 // fakeExecutor 是 main 包测试用的执行面：只回固定数据、记录调用顺序，不触达 docker。
 type fakeExecutor struct {
@@ -122,5 +126,45 @@ func (f *fakeExecutor) Resolve(id string) (containerop.ContainerRef, error) {
 
 // testRuntime 构造注入假执行面的 Runtime（GOOS 固定 linux，避免测试依赖宿主平台）。
 func testRuntime(exec containerop.Executor) *containerop.Runtime {
-	return containerop.NewRuntime(containerop.Options{GOOS: "linux"}, exec)
+	return containerop.NewRuntime(containerop.Options{GOOS: "linux", Engine: newFakeEngine()}, exec)
+}
+
+// fakeEngine 是引擎生命周期执行面的假实现：只回固定数据、记录控制调用。
+type fakeEngine struct {
+	info    containerop.EngineInfo
+	upgrade containerop.EngineUpgrade
+	err     error
+	calls   []string
+}
+
+// newFakeEngine 构造「引擎可用且单元 active」的假实现。
+func newFakeEngine() *fakeEngine {
+	return &fakeEngine{
+		info: containerop.EngineInfo{
+			Available: true, CLIVersion: "27.1.1", EngineVersion: "27.1.1",
+			Unit: "docker", Active: true, Enabled: true,
+		},
+		upgrade: containerop.EngineUpgrade{
+			Manager: "apt", Package: "docker-ce", Installed: "27.1.1", Candidate: "27.2.0",
+			Upgradable: true, Commands: []string{"sudo apt-get update"},
+		},
+	}
+}
+
+func (f *fakeEngine) Info(context.Context) containerop.EngineInfo {
+	f.calls = append(f.calls, "info")
+	return f.info
+}
+
+func (f *fakeEngine) Upgrade(context.Context) containerop.EngineUpgrade {
+	f.calls = append(f.calls, "upgrade")
+	return f.upgrade
+}
+
+func (f *fakeEngine) Control(_ context.Context, action, unit string) error {
+	f.calls = append(f.calls, action+":"+unit)
+	if f.err != nil {
+		return f.err
+	}
+	return nil
 }

@@ -1,7 +1,7 @@
 {
   "id": "container",
   "name": "容器管理插件",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -37,7 +37,36 @@
     "container.rmi": "system:admin",
     "container.update": "system:admin",
     "container.exec": "system:admin",
+    "container.engine": "system:read",
+    "container.engine.upgrade": "system:read",
+    "container.engine.start": "system:admin",
+    "container.engine.stop": "system:admin",
+    "container.engine.restart": "system:admin",
     "container.config.get": "system:read",
     "container.config.set": "system:admin"
-  }
+  },
+  "requires_root": true,
+  "root_actions": [
+    {
+      "id": "systemctl-start",
+      "argv": ["systemctl", "start"],
+      "timeout_s": 30,
+      "irreversible": false,
+      "description": "启动容器引擎 systemd 单元（unit 由插件按白名单追加；受保护单元在形状层拒绝）"
+    },
+    {
+      "id": "systemctl-stop",
+      "argv": ["systemctl", "stop"],
+      "timeout_s": 60,
+      "irreversible": false,
+      "description": "停止容器引擎 systemd 单元（unit 由插件按白名单追加；会中断全部容器，需二次确认）"
+    },
+    {
+      "id": "systemctl-restart",
+      "argv": ["systemctl", "restart"],
+      "timeout_s": 60,
+      "irreversible": false,
+      "description": "重启容器引擎 systemd 单元（unit 由插件按白名单追加；需二次确认）"
+    }
+  ]
 }

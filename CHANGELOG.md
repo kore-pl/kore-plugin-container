@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.4 (2026-12-04)
+
+- feat(engine): 新增 `container.engine`（D1 版本发现 + D5 运行态）：读 docker CLI / daemon 版本、
+  API 版本、存储驱动、cgroup、rootless、资源计数，以及 `docker` systemd 单元的 active / enabled；
+  缺失与降级都落在结果字段（`error_code` / `hint` / `install_hint`），不抛协议错误。
+- feat(engine): 新增 `container.engine.upgrade`（D10）：只读探测 apt / dnf 的已装与候选版本，
+  返回可复制升级命令，`executed` 恒为 false——ADR-0022 形状表没有包管理器，插件不越权代执行。
+- feat(engine): 新增 `container.engine.start` / `stop` / `restart`（D5）：经内核 root-action 通道执行
+  `systemctl <动词> <unit>`，unit 由插件白名单收窄到 `docker` / `docker.service` / `containerd`
+  （含 `.service`），`stop` / `restart` 必须 `confirm=true`；提权通道缺失时 `E_NEED_ROOT` 并给手工命令。
+- chore(sdk): `kore/pkg/pluginapi` 0.1.3 → 0.5.0（需要 `systemctl start|stop|restart` 的受控写形状）。
+- test: 新增引擎解析单测（CLI / version / info / apt policy）、方法面 dispatch 与拒绝用例、
+  root_actions「声明 ↔ 代码」一一对应校验，以及包管理器形状不可声明的反例自证。
+- chore(release): 版本 bump 0.6.3 → 0.6.4（minor：新增方法面与 root_actions）。
+
 ## 0.6.3 (2026-12-01)
 
 - fix(errors): docker 连接失败族从 3 条旧文案补齐为 **5 类**——经典 CLI（`Cannot connect to the Docker

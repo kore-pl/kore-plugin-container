@@ -36,6 +36,7 @@ func run(logger *slog.Logger) error {
 	runtime := containerop.NewRuntime(containerop.Options{
 		DockerBin: cfg.dockerBin,
 		Protected: cfg.protectedContainers,
+		Root:      rootActionFromEnv(),
 	}, nil)
 	conn, err := net.Dial("unix", cfg.socket)
 	if err != nil {

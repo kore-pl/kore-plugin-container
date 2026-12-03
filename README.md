@@ -37,8 +37,19 @@ kore 的容器管理插件：**通过宿主机已安装的 `docker` CLI 真实�
 | `container.pull` | `{ref,confirm:true}` | `{ref,ok,message,truncated}`（镜像引用过白名单） |
 | `container.rmi` | `{ref,confirm:true,force?}` | `{ref,ok,force}`（必须显式确认） |
 | `container.update` | `{id,memory_bytes?,cpus?,confirm:true}` | `{id,ok,memory_bytes?,cpus?}`；内存与 CPU 至少给一个 |
+| `container.engine` | `{}` | `{available,cli_version,engine_version,api_version,os,arch,storage_driver,cgroup_version,rootless,unit,active,enabled,config_path,containers,images,install_hint?,hint?,error_code?}` |
+| `container.engine.upgrade` | `{}` | `{manager,package,installed,candidate,upgradable,commands[],executed:false,hint}`；只给计划，不代执行 |
+| `container.engine.start` | `{unit?}` | `{unit,action:"start",ok,active,enabled,engine_version,hint?}` |
+| `container.engine.stop` | `{unit?,confirm:true}` | 同上；停止引擎会中断全部容器 |
+| `container.engine.restart` | `{unit?,confirm:true}` | 同上 |
 
 写方法（`start` / `stop` / `restart` / `pull` / `rmi` / `update`）里，除 `start` 外都要求 `confirm=true`；镜像引用与容器 ID 走同一套正则白名单，非法形状在触达 docker 前返回 `E_INVALID`。
+
+引擎方法（`engine` / `engine.upgrade` / `engine.start|stop|restart`）按 D1 / D5 / D10 覆盖容器引擎生命周期：
+`engine` 读 docker CLI 与 daemon 版本、存储驱动、cgroup、rootless、systemd 单元运行态与开机自启；
+`engine.upgrade` 用只读包管理器查询给出版本与可复制升级命令（`executed=false`，插件不代执行）；
+`engine.start|stop|restart` 经内核 root-action 通道执行 `systemctl <动词> <unit>`，`unit` 只接受
+`docker` / `docker.service` / `containerd` / `containerd.service` 白名单，`stop` / `restart` 必须二次确认。
 
 ### container.list
 
@@ -93,6 +104,22 @@ kore 的容器管理插件：**通过宿主机已安装的 `docker` CLI 真实�
 - `pids`：容器内进程数
 - 容器没有实时统计（如已停止）时返回 `E_CONFLICT`
 
+### container.engine / engine.upgrade / engine.start|stop|restart
+
+引擎生命周期按服务器运维口径拆成三段，全部不写宿主配置文件：
+
+- `container.engine`（读）：`docker --version` 拿 CLI 版本；`docker version --format '{{json .}}'`
+  拿 daemon 版本与 API 版本；`docker info --format '{{json .}}'` 拿存储驱动、cgroup 版本、rootless、
+  资源计数；`systemctl is-active / is-enabled docker` 拿单元运行态与开机自启。CLI 缺失返回
+  `error_code=docker_missing` 与安装建议；socket 无权返回 `need_root`；daemon 不可达返回
+  `daemon_unreachable`。以上都是**结果内降级**，不抛协议错误。
+- `container.engine.upgrade`（读）：检测 apt / dnf，只读查询已装与候选版本，返回
+  `commands[]` 与 `executed=false`。真正升级需要 apt/dnf，ADR-0022 形状表没有包管理器，
+  插件不越权代执行；接口如实说明这一点。
+- `container.engine.start|stop|restart`（写）：经内核 root-action 通道执行固定动词，
+  unit 走受控 Tail 并由插件侧白名单二次收窄；`stop` / `restart` 必须 `confirm=true`。
+  提权通道未注入时返回 `E_NEED_ROOT` 并给出手工命令，插件进程不会自行 `sudo`。
+
 ## 安全护栏
 
 | 护栏 | 行为 |
@@ -105,6 +132,7 @@ kore 的容器管理插件：**通过宿主机已安装的 `docker` CLI 真实�
 | 命令超时 | 单条 docker 命令 20s，超时终止并返回 `E_UPSTREAM` |
 | 平台/依赖缺失 | 非 Linux、找不到 docker CLI、daemon 不可达 → `E_UNSUPPORTED` + 可操作说明 |
 | 权限不足 | 无 docker.sock 访问权 → `E_NEED_ROOT` + 提示经内核提权通道（`root_actions`）授权（ADR-0018 降级矩阵）；不引导加入 docker 组 |
+| 引擎启停 | 只经内核 root-action 通道执行 `systemctl <start|stop|restart>`；unit 由插件白名单收窄到容器引擎，受保护单元在形状层拒绝；插件进程不 sudo |
 | 资源 | 无后台 goroutine / ticker；每次请求按需起子进程，结束即回收 |
 
 保护名单默认会把「承载插件自身的容器」纳入：从 `/proc/self/cgroup` 提取 64 位容器 ID，

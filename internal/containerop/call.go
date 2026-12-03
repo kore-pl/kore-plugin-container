@@ -2,6 +2,7 @@ package containerop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,8 +20,9 @@ func Call(method string, params json.RawMessage, opts Options, exec Executor) (j
 
 // Runtime 是 container 方法面的生命周期容器：持有执行面与运行期配置。
 type Runtime struct {
-	opts Options
-	exec Executor
+	opts   Options
+	exec   Executor
+	engine EngineDriver
 }
 
 // NewRuntime 构造 Runtime；exec 为 nil 时使用真实 docker CLI 执行面。
@@ -32,7 +34,10 @@ func NewRuntime(opts Options, exec Executor) *Runtime {
 	if exec == nil {
 		exec = NewClient(opts.DockerBin, opts.Timeout)
 	}
-	return &Runtime{opts: opts, exec: exec}
+	if opts.Engine == nil {
+		opts.Engine = NewEngine(opts.DockerBin, opts.Timeout, opts.Root)
+	}
+	return &Runtime{opts: opts, exec: exec, engine: opts.Engine}
 }
 
 // Call 执行一个 container.<verb> 方法。
@@ -72,6 +77,12 @@ func (r *Runtime) Call(method string, params json.RawMessage) (json.RawMessage, 
 		return r.callUpdate(params)
 	case "health":
 		return r.callHealth(params)
+	case "engine":
+		return r.callEngine()
+	case "engine.upgrade":
+		return r.callEngineUpgrade()
+	case "engine.start", "engine.stop", "engine.restart":
+		return r.callEngineAction(strings.TrimPrefix(verb, "engine."), params)
 	default:
 		return nil, notFound("未知方法: " + method)
 	}
@@ -89,6 +100,7 @@ func businessVerb(method string) (string, bool) {
 	switch verb {
 	case "list", "inspect", "logs", "start", "stop", "restart", "stats",
 		"images", "pull", "rmi", "update", "health",
+		"engine", "engine.upgrade", "engine.start", "engine.stop", "engine.restart",
 		"exec", "shell", "attach":
 		return verb, true
 	default:
@@ -340,6 +352,48 @@ func (r *Runtime) callHealth(raw json.RawMessage) (json.RawMessage, *pluginapi.E
 		Running:      result.State.Running,
 		RestartCount: result.State.RestartCount,
 		StartedAt:    result.State.StartedAt,
+	})
+}
+
+// callEngine 处理 container.engine：探测容器引擎版本、运行态与开机自启（D1 / D5）。
+func (r *Runtime) callEngine() (json.RawMessage, *pluginapi.Error) {
+	return encode(r.engine.Info(context.Background()))
+}
+
+// callEngineUpgrade 处理 container.engine.upgrade：只给出升级计划与可复制命令（D10），不代执行。
+func (r *Runtime) callEngineUpgrade() (json.RawMessage, *pluginapi.Error) {
+	return encode(r.engine.Upgrade(context.Background()))
+}
+
+// callEngineAction 处理 engine.start / engine.stop / engine.restart（D5）：
+// 经内核提权通道执行 systemctl，动作后重新探测运行态；stop/restart 必须 confirm。
+func (r *Runtime) callEngineAction(action string, raw json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p engineActionParams
+	if perr := decodeParams(raw, &p); perr != nil {
+		return nil, perr
+	}
+	unit := strings.TrimSpace(p.Unit)
+	if unit == "" {
+		unit = DefaultDockerUnit
+	}
+	if !EngineUnitAllowed[unit] {
+		return nil, invalid("不支持的引擎单元 " + unit + "：只允许 docker / docker.service / containerd / containerd.service")
+	}
+	if action != "start" && !p.Confirm {
+		return nil, invalid(action + " 会中断所有运行中的容器，需要二次确认：请传 confirm=true 后重试")
+	}
+	if err := r.engine.Control(context.Background(), action, unit); err != nil {
+		return nil, classify(err)
+	}
+	info := r.engine.Info(context.Background())
+	return encode(EngineActionResult{
+		Unit:          unit,
+		Action:        action,
+		OK:            true,
+		Active:        info.Active,
+		Enabled:       info.Enabled,
+		EngineVersion: info.EngineVersion,
+		Hint:          "引擎动作已提交；容器会按各自重启策略恢复。",
 	})
 }
 

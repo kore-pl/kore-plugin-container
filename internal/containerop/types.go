@@ -308,6 +308,11 @@ type Options struct {
 	Protected []string
 	// GOOS 为空时取 runtime.GOOS；测试可注入 "darwin" 验证 E_UNSUPPORTED。
 	GOOS string
+	// Root 是内核提权通道（引擎启停用）；nil 表示未注入，按 E_NEED_ROOT 降级。
+	Root RootAction
+	// Engine 是引擎生命周期执行面；nil 时按 DockerBin / Timeout / Root 构造真实实现。
+	// 测试可注入假实现，避免触达宿主 docker 与 systemctl。
+	Engine EngineDriver
 }
 
 // normalize 填充默认值。
@@ -364,4 +369,11 @@ type updateParams struct {
 	MemoryBytes *int64   `json:"memory_bytes"`
 	CPUs        *float64 `json:"cpus"`
 	Confirm     bool     `json:"confirm"`
+}
+
+// engineActionParams 是 engine.start / engine.stop / engine.restart 的入参：
+// unit 可选（缺省 docker），只能取引擎单元白名单；stop/restart 必须显式 confirm。
+type engineActionParams struct {
+	Unit    string `json:"unit"`
+	Confirm bool   `json:"confirm"`
 }
