@@ -13,6 +13,8 @@
 - chore: 版本 bump 0.6.5 → 0.6.6；新增 3 个方法（`restore` / `backup.rotate` / `backup.rotate.undo`，均为 `system:admin`）。
 - test: 备份路径白名单、轮转 + 回滚、非法 kind/keep/rotation_id、未注入状态目录 fail-closed、
   dispatch 确认与边界拒绝。
+- test(vm): 在临时 Ubuntu Noble VM（docker 29.1.3）验证 `docker image save/load` 的
+  `Loaded image:` 输出、卷 tar 备份/恢复、非空卷探测与 `.trash` 移动/回滚；临时 VM 已清理。
 
 ## 0.6.5 (2026-12-04)
 
