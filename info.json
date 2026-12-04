@@ -1,7 +1,7 @@
 {
   "id": "container",
   "name": "容器管理插件",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -42,6 +42,9 @@
     "container.engine.start": "system:admin",
     "container.engine.stop": "system:admin",
     "container.engine.restart": "system:admin",
+    "container.diskUsage": "system:read",
+    "container.backup": "system:admin",
+    "container.backups": "system:read",
     "container.config.get": "system:read",
     "container.config.set": "system:admin"
   },

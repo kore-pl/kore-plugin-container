@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.5 (2026-12-04)
+
+- feat(backup): 新增 `container.backup` / `container.backups`（D6）：镜像走 `docker image save`，
+  卷走一次性只读 helper 容器打包；产物只写 `<KORE_STATE_DIR>/container-backups`，未注入状态目录
+  时 fail-closed；镜像引用/卷名先过白名单，文件名收敛防路径穿越；备份必须 `confirm=true`。
+- feat(monitor): 新增 `container.diskUsage`（D7）：`docker system df` 优先 JSON，失败退回文本表格解析。
+- chore: 版本 bump 0.6.4 → 0.6.5（minor：新增方法面）。
+- test: 新增 `docker system df` JSON/表格解析、文件名收敛、卷名校验、备份目录缺失、
+  dispatch 与非法输入拒绝用例。
+
 ## 0.6.4 (2026-12-04)
 
 - feat(engine): 新增 `container.engine`（D1 版本发现 + D5 运行态）：读 docker CLI / daemon 版本、

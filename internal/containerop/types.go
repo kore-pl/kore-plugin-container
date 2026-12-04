@@ -313,6 +313,10 @@ type Options struct {
 	// Engine 是引擎生命周期执行面；nil 时按 DockerBin / Timeout / Root 构造真实实现。
 	// 测试可注入假实现，避免触达宿主 docker 与 systemctl。
 	Engine EngineDriver
+	// BackupDir 是 D6 备份产物目录（插件状态目录内）；空表示未注入，备份方法 fail-closed。
+	BackupDir string
+	// Maintenance 是 D6/D7 执行面；nil 时按 DockerBin / Timeout / BackupDir 构造真实实现。
+	Maintenance MaintenanceDriver
 }
 
 // normalize 填充默认值。
@@ -376,4 +380,12 @@ type updateParams struct {
 type engineActionParams struct {
 	Unit    string `json:"unit"`
 	Confirm bool   `json:"confirm"`
+}
+
+// backupParams 是 container.backup 的入参：kind=image|volume，ref 为镜像引用或卷名。
+type backupParams struct {
+	Kind        string `json:"kind"`
+	Ref         string `json:"ref"`
+	HelperImage string `json:"helper_image"`
+	Confirm     bool   `json:"confirm"`
 }

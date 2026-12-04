@@ -42,6 +42,9 @@ kore 的容器管理插件：**通过宿主机已安装的 `docker` CLI 真实�
 | `container.engine.start` | `{unit?}` | `{unit,action:"start",ok,active,enabled,engine_version,hint?}` |
 | `container.engine.stop` | `{unit?,confirm:true}` | 同上；停止引擎会中断全部容器 |
 | `container.engine.restart` | `{unit?,confirm:true}` | 同上 |
+| `container.diskUsage` | `{}` | `{entries:[{type,total,active,size,reclaimable}],checked_at,hint?}`；Docker 资源占用（D7） |
+| `container.backup` | `{kind:"image"\|"volume",ref,confirm:true,helper_image?}` | `{kind,ref,path,bytes,command,created_at,note?,hint?}`；产物只落插件状态目录（D6） |
+| `container.backups` | `{}` | `[{kind,file,bytes,created_at}]`，按时间倒序，最多 200 条 |
 
 写方法（`start` / `stop` / `restart` / `pull` / `rmi` / `update`）里，除 `start` 外都要求 `confirm=true`；镜像引用与容器 ID 走同一套正则白名单，非法形状在触达 docker 前返回 `E_INVALID`。
 
@@ -120,6 +123,20 @@ kore 的容器管理插件：**通过宿主机已安装的 `docker` CLI 真实�
   unit 走受控 Tail 并由插件侧白名单二次收窄；`stop` / `restart` 必须 `confirm=true`。
   提权通道未注入时返回 `E_NEED_ROOT` 并给出手工命令，插件进程不会自行 `sudo`。
 
+### container.diskUsage / backup / backups（D6 / D7）
+
+- `container.diskUsage`（读）：`docker system df --format '{{json .}}'`，失败退回文本表格解析
+  （结果里 `hint` 明示降级）。只读，不清理。
+- `container.backup`（写，必须 `confirm=true`）：
+  - `kind=image`：`docker image save -o <状态目录>/container-backups/images/<ref>_<ts>.tar <ref>`；
+  - `kind=volume`：一次性 helper 容器 `docker run --rm --network none -v <vol>:/src:ro
+    -v <状态目录>/container-backups/volumes:/backup <helper> tar czf …`，helper 镜像必须本机已有
+    （默认 `alpine:3`），插件不静默联网拉取；
+  - `KORE_STATE_DIR` 未注入时 fail-closed（`E_UNSUPPORTED`），不会写到任意路径；
+  - 卷名 / 镜像引用先过白名单，产物文件名做字符收敛，防止路径穿越。
+- `container.backups`（读）：列出状态目录内的历史备份（不读取文件内容）。
+- 备份**不做**恢复与自动轮转；恢复命令在结果的 `hint` 里给出，由用户显式执行。
+
 ## 安全护栏
 
 | 护栏 | 行为 |
@@ -133,6 +150,7 @@ kore 的容器管理插件：**通过宿主机已安装的 `docker` CLI 真实�
 | 平台/依赖缺失 | 非 Linux、找不到 docker CLI、daemon 不可达 → `E_UNSUPPORTED` + 可操作说明 |
 | 权限不足 | 无 docker.sock 访问权 → `E_NEED_ROOT` + 提示经内核提权通道（`root_actions`）授权（ADR-0018 降级矩阵）；不引导加入 docker 组 |
 | 引擎启停 | 只经内核 root-action 通道执行 `systemctl <start|stop|restart>`；unit 由插件白名单收窄到容器引擎，受保护单元在形状层拒绝；插件进程不 sudo |
+| 备份落盘 | 只写 `<KORE_STATE_DIR>/container-backups`（0700）；镜像引用/卷名白名单 + 文件名收敛，拒绝路径穿越；未注入状态目录 fail-closed |
 | 资源 | 无后台 goroutine / ticker；每次请求按需起子进程，结束即回收 |
 
 保护名单默认会把「承载插件自身的容器」纳入：从 `/proc/self/cgroup` 提取 64 位容器 ID，

@@ -14,6 +14,8 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/pengtang1024/kore-plugin-container/internal/containerop"
 )
@@ -33,10 +35,15 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	backupDir := ""
+	if stateDir := strings.TrimSpace(os.Getenv("KORE_STATE_DIR")); stateDir != "" {
+		backupDir = filepath.Join(stateDir, "container-backups")
+	}
 	runtime := containerop.NewRuntime(containerop.Options{
 		DockerBin: cfg.dockerBin,
 		Protected: cfg.protectedContainers,
 		Root:      rootActionFromEnv(),
+		BackupDir: backupDir,
 	}, nil)
 	conn, err := net.Dial("unix", cfg.socket)
 	if err != nil {

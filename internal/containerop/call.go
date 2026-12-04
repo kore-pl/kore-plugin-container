@@ -20,9 +20,10 @@ func Call(method string, params json.RawMessage, opts Options, exec Executor) (j
 
 // Runtime 是 container 方法面的生命周期容器：持有执行面与运行期配置。
 type Runtime struct {
-	opts   Options
-	exec   Executor
-	engine EngineDriver
+	opts        Options
+	exec        Executor
+	engine      EngineDriver
+	maintenance MaintenanceDriver
 }
 
 // NewRuntime 构造 Runtime；exec 为 nil 时使用真实 docker CLI 执行面。
@@ -37,7 +38,10 @@ func NewRuntime(opts Options, exec Executor) *Runtime {
 	if opts.Engine == nil {
 		opts.Engine = NewEngine(opts.DockerBin, opts.Timeout, opts.Root)
 	}
-	return &Runtime{opts: opts, exec: exec, engine: opts.Engine}
+	if opts.Maintenance == nil {
+		opts.Maintenance = NewMaintenance(opts.DockerBin, opts.Timeout, opts.BackupDir)
+	}
+	return &Runtime{opts: opts, exec: exec, engine: opts.Engine, maintenance: opts.Maintenance}
 }
 
 // Call 执行一个 container.<verb> 方法。
@@ -83,6 +87,12 @@ func (r *Runtime) Call(method string, params json.RawMessage) (json.RawMessage, 
 		return r.callEngineUpgrade()
 	case "engine.start", "engine.stop", "engine.restart":
 		return r.callEngineAction(strings.TrimPrefix(verb, "engine."), params)
+	case "diskUsage":
+		return r.callDiskUsage()
+	case "backups":
+		return r.callBackups()
+	case "backup":
+		return r.callBackup(params)
 	default:
 		return nil, notFound("未知方法: " + method)
 	}
@@ -101,6 +111,7 @@ func businessVerb(method string) (string, bool) {
 	case "list", "inspect", "logs", "start", "stop", "restart", "stats",
 		"images", "pull", "rmi", "update", "health",
 		"engine", "engine.upgrade", "engine.start", "engine.stop", "engine.restart",
+		"diskUsage", "backup", "backups",
 		"exec", "shell", "attach":
 		return verb, true
 	default:
@@ -353,6 +364,60 @@ func (r *Runtime) callHealth(raw json.RawMessage) (json.RawMessage, *pluginapi.E
 		RestartCount: result.State.RestartCount,
 		StartedAt:    result.State.StartedAt,
 	})
+}
+
+// callDiskUsage 处理 container.diskUsage：docker system df（D7 引擎级磁盘占用）。
+func (r *Runtime) callDiskUsage() (json.RawMessage, *pluginapi.Error) {
+	result, err := r.maintenance.DiskUsage(context.Background())
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callBackups 处理 container.backups：列出插件状态目录内的历史备份（D6）。
+func (r *Runtime) callBackups() (json.RawMessage, *pluginapi.Error) {
+	entries, err := r.maintenance.Backups(context.Background())
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(entries)
+}
+
+// callBackup 处理 container.backup：镜像 docker image save / 卷 helper 容器打包（D6），必须 confirm。
+func (r *Runtime) callBackup(raw json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p backupParams
+	if perr := decodeParams(raw, &p); perr != nil {
+		return nil, perr
+	}
+	kind := strings.ToLower(strings.TrimSpace(p.Kind))
+	ref := strings.TrimSpace(p.Ref)
+	switch kind {
+	case BackupKindImage:
+		if perr := ValidateImageRef(ref); perr != nil {
+			return nil, perr
+		}
+	case BackupKindVolume:
+		if perr := ValidateVolumeName(ref); perr != nil {
+			return nil, perr
+		}
+	default:
+		return nil, invalid("未知备份类型 " + p.Kind + "：只允许 image / volume")
+	}
+	helper := strings.TrimSpace(p.HelperImage)
+	if helper != "" {
+		if perr := ValidateImageRef(helper); perr != nil {
+			return nil, invalid("helper_image 不合法：" + perr.Message)
+		}
+	}
+	if !p.Confirm {
+		return nil, invalid("备份会读取镜像/卷并写入插件状态目录，需要二次确认：请传 confirm=true 后重试")
+	}
+	result, err := r.maintenance.Backup(context.Background(), BackupRequest{Kind: kind, Ref: ref, HelperImage: helper})
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
 }
 
 // callEngine 处理 container.engine：探测容器引擎版本、运行态与开机自启（D1 / D5）。

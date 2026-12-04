@@ -29,6 +29,10 @@ var methodCapabilities = map[string]string{
 	"engine.start":   "system:admin",
 	"engine.stop":    "system:admin",
 	"engine.restart": "system:admin",
+	// D6 备份与 D7 磁盘占用：读取不需要特权，落盘备份需管理权。
+	"diskUsage": "system:read",
+	"backups":   "system:read",
+	"backup":    "system:admin",
 }
 
 // deniedMethods 是明确不提供的入口。

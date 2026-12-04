@@ -126,7 +126,46 @@ func (f *fakeExecutor) Resolve(id string) (containerop.ContainerRef, error) {
 
 // testRuntime 构造注入假执行面的 Runtime（GOOS 固定 linux，避免测试依赖宿主平台）。
 func testRuntime(exec containerop.Executor) *containerop.Runtime {
-	return containerop.NewRuntime(containerop.Options{GOOS: "linux", Engine: newFakeEngine()}, exec)
+	return containerop.NewRuntime(containerop.Options{
+		GOOS: "linux", Engine: newFakeEngine(), Maintenance: newFakeMaintenance(),
+	}, exec)
+}
+
+// fakeMaintenance 是 D6/D7 执行面的假实现。
+type fakeMaintenance struct {
+	usage   containerop.DiskUsageResult
+	entries []containerop.BackupEntry
+	backup  containerop.BackupResult
+	err     error
+	calls   []string
+	last    containerop.BackupRequest
+}
+
+func newFakeMaintenance() *fakeMaintenance {
+	return &fakeMaintenance{
+		usage: containerop.DiskUsageResult{
+			CheckedAt: "2026-12-04T10:00:00+08:00",
+			Entries:   []containerop.DiskUsageEntry{{Type: "Images", Total: 3, Active: 1, Size: "1.2GB"}},
+		},
+		entries: []containerop.BackupEntry{{Kind: "image", File: "/backups/nginx.tar", Bytes: 1024}},
+		backup:  containerop.BackupResult{Kind: "image", Ref: "nginx:1.27", Path: "/backups/nginx.tar", Bytes: 1024},
+	}
+}
+
+func (f *fakeMaintenance) DiskUsage(context.Context) (containerop.DiskUsageResult, error) {
+	f.calls = append(f.calls, "diskUsage")
+	return f.usage, f.err
+}
+
+func (f *fakeMaintenance) Backups(context.Context) ([]containerop.BackupEntry, error) {
+	f.calls = append(f.calls, "backups")
+	return f.entries, f.err
+}
+
+func (f *fakeMaintenance) Backup(_ context.Context, request containerop.BackupRequest) (containerop.BackupResult, error) {
+	f.calls = append(f.calls, "backup")
+	f.last = request
+	return f.backup, f.err
 }
 
 // fakeEngine 是引擎生命周期执行面的假实现：只回固定数据、记录控制调用。
