@@ -90,7 +90,8 @@ func TestMethodCapabilitiesClassification(t *testing.T) {
 	manifest := readCapabilityManifest(t)
 	read := []string{"list", "inspect", "logs", "stats", "images", "health", "engine", "engine.upgrade", "diskUsage", "backups"}
 	write := []string{"exec", "start", "stop", "restart", "pull", "rmi", "update",
-		"engine.start", "engine.stop", "engine.restart", "backup"}
+		"engine.start", "engine.stop", "engine.restart", "backup",
+		"restore", "backup.rotate", "backup.rotate.undo"}
 
 	for _, verb := range read {
 		if got := manifest.MethodCapabilities["container."+verb]; got != "system:read" {
@@ -153,11 +154,11 @@ func TestDeniedMethodsNotDeclared(t *testing.T) {
 	}
 }
 
-// TestSupportedMethodsInventory 方法清单可复现：21 个业务方法 + 2 个拒绝方法。
+// TestSupportedMethodsInventory 方法清单可复现：24 个业务方法 + 2 个拒绝方法。
 func TestSupportedMethodsInventory(t *testing.T) {
 	supported := containerop.SupportedMethods()
-	if len(supported) != 21 {
-		t.Fatalf("SupportedMethods 数量=%d，期望 21：%v", len(supported), supported)
+	if len(supported) != 24 {
+		t.Fatalf("SupportedMethods 数量=%d，期望 24：%v", len(supported), supported)
 	}
 	if !sort.SliceIsSorted(supported, func(i, j int) bool { return supported[i] < supported[j] }) {
 		t.Fatalf("SupportedMethods 未按字典序返回：%v", supported)

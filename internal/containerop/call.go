@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/pengtang1024/kore/pkg/pluginapi"
 )
@@ -93,6 +94,12 @@ func (r *Runtime) Call(method string, params json.RawMessage) (json.RawMessage, 
 		return r.callBackups()
 	case "backup":
 		return r.callBackup(params)
+	case "restore":
+		return r.callRestore(params)
+	case "backup.rotate":
+		return r.callBackupRotate(params)
+	case "backup.rotate.undo":
+		return r.callBackupRotateUndo(params)
 	default:
 		return nil, notFound("未知方法: " + method)
 	}
@@ -111,7 +118,7 @@ func businessVerb(method string) (string, bool) {
 	case "list", "inspect", "logs", "start", "stop", "restart", "stats",
 		"images", "pull", "rmi", "update", "health",
 		"engine", "engine.upgrade", "engine.start", "engine.stop", "engine.restart",
-		"diskUsage", "backup", "backups",
+		"diskUsage", "backup", "backups", "restore", "backup.rotate", "backup.rotate.undo",
 		"exec", "shell", "attach":
 		return verb, true
 	default:
@@ -414,6 +421,98 @@ func (r *Runtime) callBackup(raw json.RawMessage) (json.RawMessage, *pluginapi.E
 		return nil, invalid("备份会读取镜像/卷并写入插件状态目录，需要二次确认：请传 confirm=true 后重试")
 	}
 	result, err := r.maintenance.Backup(context.Background(), BackupRequest{Kind: kind, Ref: ref, HelperImage: helper})
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callRestore 处理 container.restore：从插件备份目录恢复镜像/卷，必须 confirm；
+// overwrite=false 时目标已存在即拒绝覆盖。
+func (r *Runtime) callRestore(raw json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p restoreParams
+	if perr := decodeParams(raw, &p); perr != nil {
+		return nil, perr
+	}
+	kind := strings.ToLower(strings.TrimSpace(p.Kind))
+	ref := strings.TrimSpace(p.Ref)
+	file := strings.TrimSpace(p.File)
+	switch kind {
+	case BackupKindImage:
+		// 镜像恢复从备份清单读取标签，ref 不参与执行；给了也不强制校验。
+	case BackupKindVolume:
+		if perr := ValidateVolumeName(ref); perr != nil {
+			return nil, perr
+		}
+	default:
+		return nil, invalid("未知恢复类型 " + p.Kind + "：只允许 image / volume")
+	}
+	if file == "" {
+		return nil, invalid("file 不能为空：请用 container.backups 返回的 file 路径")
+	}
+	helper := strings.TrimSpace(p.HelperImage)
+	if helper != "" {
+		if perr := ValidateImageRef(helper); perr != nil {
+			return nil, invalid("helper_image 不合法：" + perr.Message)
+		}
+	}
+	if !p.Confirm {
+		return nil, invalid("恢复会覆盖镜像标签或卷内容，需要二次确认：请传 confirm=true 后重试")
+	}
+	result, err := r.maintenance.Restore(context.Background(), RestoreRequest{
+		Kind: kind, Ref: ref, File: file, HelperImage: helper, Overwrite: p.Overwrite,
+	})
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callBackupRotate 处理 container.backup.rotate：把超出 keep 的备份移入隔离区，必须 confirm。
+func (r *Runtime) callBackupRotate(raw json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p rotateParams
+	if perr := decodeParams(raw, &p); perr != nil {
+		return nil, perr
+	}
+	kind := strings.ToLower(strings.TrimSpace(p.Kind))
+	if kind != "" && kind != BackupKindImage && kind != BackupKindVolume {
+		return nil, invalid("未知轮转类型 " + p.Kind + "：只允许 image / volume，留空表示两者都轮转")
+	}
+	if p.Keep < MinRotateKeep || p.Keep > MaxRotateKeep {
+		return nil, invalid(fmt.Sprintf("keep 必须在 %d..%d 之间", MinRotateKeep, MaxRotateKeep))
+	}
+	if !p.Confirm {
+		return nil, invalid("轮转会移动旧备份（可回滚），需要二次确认：请传 confirm=true 后重试")
+	}
+	kinds := []string{BackupKindImage, BackupKindVolume}
+	if kind != "" {
+		kinds = []string{kind}
+	}
+	result := RotateResult{CheckedAt: time.Now().Format(time.RFC3339), Results: make([]RotateKindResult, 0, len(kinds))}
+	for _, current := range kinds {
+		item, err := r.maintenance.Rotate(context.Background(), RotateRequest{Kind: current, Keep: p.Keep})
+		if err != nil {
+			return nil, classify(err)
+		}
+		result.Results = append(result.Results, item)
+	}
+	return encode(result)
+}
+
+// callBackupRotateUndo 处理 container.backup.rotate.undo：把一次轮转移回原位，必须 confirm。
+func (r *Runtime) callBackupRotateUndo(raw json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p undoRotateParams
+	if perr := decodeParams(raw, &p); perr != nil {
+		return nil, perr
+	}
+	rotationID := strings.TrimSpace(p.RotationID)
+	if rotationID == "" {
+		return nil, invalid("rotation_id 不能为空：请用 container.backup.rotate 返回的 rotation_id")
+	}
+	if !p.Confirm {
+		return nil, invalid("回滚会把隔离区文件移回备份目录，需要二次确认：请传 confirm=true 后重试")
+	}
+	result, err := r.maintenance.UndoRotate(context.Background(), UndoRequest{RotationID: rotationID})
 	if err != nil {
 		return nil, classify(err)
 	}

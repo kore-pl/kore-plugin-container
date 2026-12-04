@@ -33,6 +33,10 @@ var methodCapabilities = map[string]string{
 	"diskUsage": "system:read",
 	"backups":   "system:read",
 	"backup":    "system:admin",
+	// D6 恢复与轮转：恢复覆盖/轮转移动旧备份，均需管理权。
+	"restore":            "system:admin",
+	"backup.rotate":      "system:admin",
+	"backup.rotate.undo": "system:admin",
 }
 
 // deniedMethods 是明确不提供的入口。

@@ -389,3 +389,26 @@ type backupParams struct {
 	HelperImage string `json:"helper_image"`
 	Confirm     bool   `json:"confirm"`
 }
+
+// restoreParams 是 container.restore 的入参：file 必须在插件备份目录内。
+type restoreParams struct {
+	Kind        string `json:"kind"`
+	Ref         string `json:"ref"`
+	File        string `json:"file"`
+	HelperImage string `json:"helper_image"`
+	Overwrite   bool   `json:"overwrite"`
+	Confirm     bool   `json:"confirm"`
+}
+
+// rotateParams 是 container.backup.rotate 的入参：kind 留空表示 image + volume。
+type rotateParams struct {
+	Kind    string `json:"kind"`
+	Keep    int    `json:"keep"`
+	Confirm bool   `json:"confirm"`
+}
+
+// undoRotateParams 是 container.backup.rotate.undo 的入参。
+type undoRotateParams struct {
+	RotationID string `json:"rotation_id"`
+	Confirm    bool   `json:"confirm"`
+}

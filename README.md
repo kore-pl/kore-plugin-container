@@ -14,9 +14,12 @@ kore 的容器管理插件：**通过宿主机已安装的 `docker` CLI 真实�
 
 - `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`（已升生产级，含边界用例 + 故障注入）
 - 能力声明：`system:read` + `system:admin`（启停/重启/镜像写/资源调整属于写操作）
-- 方法（12 个业务方法）：`container.list` / `container.inspect` / `container.logs` /
+- 方法（24 个业务方法）：`container.list` / `container.inspect` / `container.logs` /
   `container.stats` / `container.health` / `container.images` / `container.pull` /
-  `container.rmi` / `container.update` / `container.start` / `container.stop` / `container.restart`
+  `container.rmi` / `container.update` / `container.start` / `container.stop` / `container.restart` /
+  `container.engine` / `container.engine.upgrade` / `container.engine.start|stop|restart` /
+  `container.diskUsage` / `container.backup` / `container.backups` /
+  `container.restore` / `container.backup.rotate` / `container.backup.rotate.undo`
 - `container.exec` / `shell` / `attach` **明确不提供**：命中即在触达 docker 前返回 `E_UNSUPPORTED`（低权插件进程执行容器内命令等同绕过权限模型，ADR-0018）
 - 方法名必须带 `container.` 域前缀（协议 §7.2），裸 `list` 不再接受
 - 握手的 stdout 留给协议帧，日志一律写 stderr
@@ -45,8 +48,18 @@ kore 的容器管理插件：**通过宿主机已安装的 `docker` CLI 真实�
 | `container.diskUsage` | `{}` | `{entries:[{type,total,active,size,reclaimable}],checked_at,hint?}`；Docker 资源占用（D7） |
 | `container.backup` | `{kind:"image"\|"volume",ref,confirm:true,helper_image?}` | `{kind,ref,path,bytes,command,created_at,note?,hint?}`；产物只落插件状态目录（D6） |
 | `container.backups` | `{}` | `[{kind,file,bytes,created_at}]`，按时间倒序，最多 200 条 |
+| `container.restore` | `{kind:"image"\|"volume",ref?,file,confirm:true,overwrite?,helper_image?}` | `{kind,ref?,file,command,ok,overwrite,loaded_refs?,note?,hint?}`；file 必须在插件备份目录内（D6） |
+| `container.backup.rotate` | `{kind?,keep,confirm:true}` | `{checked_at,results:[{kind,keep,kept,rotation_id?,quarantine_dir?,moved[]}]}`；旧备份移入隔离区，不直接删除（D6） |
+| `container.backup.rotate.undo` | `{rotation_id,confirm:true}` | `{rotation_id,restored[],skipped[]}`；把隔离区文件移回原位，目标已存在则跳过（D6） |
 
-写方法（`start` / `stop` / `restart` / `pull` / `rmi` / `update`）里，除 `start` 外都要求 `confirm=true`；镜像引用与容器 ID 走同一套正则白名单，非法形状在触达 docker 前返回 `E_INVALID`。
+`container.restore` 默认**不覆盖**：镜像恢复先读备份内 `manifest.json` 的 `RepoTags`，
+目标标签已存在即 `E_CONFLICT`；卷恢复先探测目标卷是否非空，非空即 `E_CONFLICT`；
+只有显式 `overwrite=true` 才覆盖（卷恢复不会删除备份中不存在的文件）。
+`container.backup.rotate` 把超出 `keep` 的旧备份 `rename` 到 `<KORE_STATE_DIR>/container-backups/.trash/<rotation_id>/`，
+并写 `manifest.json`；`undo` 按清单移回，目标已存在则跳过，不覆盖。
+`container.backup` 落盘前会拒绝覆盖同名备份文件。
+
+写方法（`start` / `stop` / `restart` / `pull` / `rmi` / `update` / `backup` / `restore` / `backup.rotate` / `backup.rotate.undo`）里，除 `start` 外都要求 `confirm=true`；镜像引用与容器 ID 走同一套正则白名单，非法形状在触达 docker 前返回 `E_INVALID`。
 
 引擎方法（`engine` / `engine.upgrade` / `engine.start|stop|restart`）按 D1 / D5 / D10 覆盖容器引擎生命周期：
 `engine` 读 docker CLI 与 daemon 版本、存储驱动、cgroup、rootless、systemd 单元运行态与开机自启；

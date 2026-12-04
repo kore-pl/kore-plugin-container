@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.6 (2026-12-04)
+
+- feat(restore): 新增 `container.restore`（D6）：镜像走 `docker image load -i`，卷走一次性 helper 容器解包；
+  文件必须位于插件备份目录白名单内（拒绝 `..`、符号链接、非普通文件、扩展名不符）。
+- feat(restore): 默认**不覆盖**——镜像先读备份内 `manifest.json` 的 `RepoTags` 并预检本机标签，
+  卷先探测是否非空；命中即 `E_CONFLICT`，需显式 `overwrite=true`。
+- feat(rotate): 新增 `container.backup.rotate` / `container.backup.rotate.undo`（D6）：超出 `keep` 的旧备份
+  `rename` 到 `<KORE_STATE_DIR>/container-backups/.trash/<rotation_id>/` 并写回滚清单，不直接删除；
+  `undo` 按清单移回，目标已存在则跳过不覆盖。
+- fix(backup): 备份落盘前拒绝覆盖同名文件（同一秒重复备份 → `E_CONFLICT`）。
+- chore: 版本 bump 0.6.5 → 0.6.6；新增 3 个方法（`restore` / `backup.rotate` / `backup.rotate.undo`，均为 `system:admin`）。
+- test: 备份路径白名单、轮转 + 回滚、非法 kind/keep/rotation_id、未注入状态目录 fail-closed、
+  dispatch 确认与边界拒绝。
+
 ## 0.6.5 (2026-12-04)
 
 - feat(backup): 新增 `container.backup` / `container.backups`（D6）：镜像走 `docker image save`，

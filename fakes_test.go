@@ -133,12 +133,18 @@ func testRuntime(exec containerop.Executor) *containerop.Runtime {
 
 // fakeMaintenance 是 D6/D7 执行面的假实现。
 type fakeMaintenance struct {
-	usage   containerop.DiskUsageResult
-	entries []containerop.BackupEntry
-	backup  containerop.BackupResult
-	err     error
-	calls   []string
-	last    containerop.BackupRequest
+	usage    containerop.DiskUsageResult
+	entries  []containerop.BackupEntry
+	backup   containerop.BackupResult
+	restore  containerop.RestoreResult
+	rotate   containerop.RotateKindResult
+	undo     containerop.UndoResult
+	err      error
+	calls    []string
+	last     containerop.BackupRequest
+	lastRest containerop.RestoreRequest
+	lastRot  containerop.RotateRequest
+	lastUndo containerop.UndoRequest
 }
 
 func newFakeMaintenance() *fakeMaintenance {
@@ -149,6 +155,9 @@ func newFakeMaintenance() *fakeMaintenance {
 		},
 		entries: []containerop.BackupEntry{{Kind: "image", File: "/backups/nginx.tar", Bytes: 1024}},
 		backup:  containerop.BackupResult{Kind: "image", Ref: "nginx:1.27", Path: "/backups/nginx.tar", Bytes: 1024},
+		restore: containerop.RestoreResult{Kind: "image", File: "/backups/nginx.tar", OK: true},
+		rotate:  containerop.RotateKindResult{Kind: "image", Keep: 2, Kept: 2, RotationID: "20261204T100000.000000000Z-deadbeef"},
+		undo:    containerop.UndoResult{RotationID: "20261204T100000.000000000Z-deadbeef"},
 	}
 }
 
@@ -166,6 +175,26 @@ func (f *fakeMaintenance) Backup(_ context.Context, request containerop.BackupRe
 	f.calls = append(f.calls, "backup")
 	f.last = request
 	return f.backup, f.err
+}
+
+func (f *fakeMaintenance) Restore(_ context.Context, request containerop.RestoreRequest) (containerop.RestoreResult, error) {
+	f.calls = append(f.calls, "restore")
+	f.lastRest = request
+	return f.restore, f.err
+}
+
+func (f *fakeMaintenance) Rotate(_ context.Context, request containerop.RotateRequest) (containerop.RotateKindResult, error) {
+	f.calls = append(f.calls, "rotate:"+request.Kind)
+	f.lastRot = request
+	result := f.rotate
+	result.Kind = request.Kind
+	return result, f.err
+}
+
+func (f *fakeMaintenance) UndoRotate(_ context.Context, request containerop.UndoRequest) (containerop.UndoResult, error) {
+	f.calls = append(f.calls, "undo")
+	f.lastUndo = request
+	return f.undo, f.err
 }
 
 // fakeEngine 是引擎生命周期执行面的假实现：只回固定数据、记录控制调用。
