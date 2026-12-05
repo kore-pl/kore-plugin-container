@@ -5,7 +5,7 @@
 // 容器插件的执行面是本机 docker CLI，真实故障落在五个边界上：daemon 不可达
 // （错误 DOCKER_HOST）、真实容器停机（alpine 运行中被 stop）、docker CLI 子进程
 // 被 SIGKILL、docker CLI 子进程超时被生产预算终止并回收、systemd 用户 scope 内存
-// 限额下的内核 OOM。五类都由 KORE_REAL_FAULT=1 门控：未开启时 `go test ./tests/fault/...`
+// 限额的 memory.high 软限（节流，不制造内核 OOM）。五类都由 KORE_REAL_FAULT=1 门控：未开启时 `go test ./tests/fault/...`
 // 只跑进程内注入用例，真实用例逐条打印 skip 原因后跳过——skip 不是通过，真实注入由
 // `KORE_REAL_FAULT=1 go test -count=1 ./tests/fault/...` 单独验收。
 package fault

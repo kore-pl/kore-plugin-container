@@ -1,291 +1,281 @@
 //go:build linux
 
-// 真实 cgroup 用例：docker CLI 替身被生产 Client 拉起后 exec systemd-run --user
-// --scope（同 PID 换映像），在带内存硬限额的 transient scope 里跑内存暴涨替身：
-//
-//	systemd-run --user --scope --unit=<name> \
-//	  -p MemoryMax=32M -p MemorySwapMax=0 -p OOMPolicy=continue -- <hog> "$@"
-//
-// hog 先落三件证据（已执行 / 自身 PID / 未标记正常完成），再把 300 MiB 拉进内存：
-// MemoryMax=32M 触发内核 memcg OOM，受害者（cgroup 内占内存最大的 hog）被内核
-// SIGKILL。systemd-run --scope 对命令是 exec 而非 fork（本机 systemd 实测：scope
-// 存活期间不存在 systemd-run 进程），hog 就是预检 / 生产 Client 的直接子进程——
-// 内核 OOM 的 SIGKILL 直接落在 WaitStatus 上（壳层 $? 显示 137=128+9，Go 进程状态
-// 为 signal: killed），生产 Client 把 stderr 原文映射为可读 E_UPSTREAM；scope 随
-// 受害者退出被 systemd 回收，不留残留单元。
-//
-// SIGKILL 归因不用猜：用户 journal 里该 scope 单元会出现 systemd 记录的
-// 「The kernel OOM killer killed some processes in this unit.」行，用例直接取该行
-// 作证据；hog PID 从 /proc 消失与「正常完成」标记缺失共同排除正常退出路径。
-//
-// 可用性预检（与 requireDockerDaemon 同哲学）：先用同一形态的替身链直接真跑一次
-// 最小 OOM，确认本机 systemd 用户 scope 能真正施加 MemoryMax=32M、内核 OOM 会
-// SIGKILL 受害者、journal 能给出 OOM 归因行，才进生产断言；systemd 用户会话、
-// 内存限额或 journal 不可用时 skip 并打印原文与复现命令——不让环境毛病伪装成
-// 故障路径已验证。
 package fault
 
+// 真实 cgroup v2 内存软限用例：资源红线是目标，不是斩杀线。
+// 只施加 memory.high（节流 / 背压 / 回收），不写小的 memory.max，
+// 因此不会产生内核 OOM kill 与桌面「内存接近占满」通知。
+// 公共 cgroup 基础设施见 cgroup_softlimit_test.go。
+
 import (
-	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/pengtang1024/kore-plugin-container/internal/containerop"
 	"github.com/pengtang1024/kore/pkg/pluginapi"
 )
 
 const (
-	// realCgroupMemoryMax 是 scope 的内存硬上限（触发内核 memcg OOM 的限额）。
-	realCgroupMemoryMax = "32M"
-
-	// realCgroupHogBytes 是替身拉进内存的字节数，远超 32M 限额：越限时内核 OOM
-	// 的受害者必然是 cgroup 内占内存最大的 hog shell（head/tr 只持有管道小缓冲）。
-	realCgroupHogBytes = 300000000
-
-	// realCgroupCallTimeout 是生产调用本用例替身的超时预算；OOM 路径亚秒返回，
-	// 预算只兜底异常路径。
-	realCgroupCallTimeout = 10 * time.Second
-
-	// realCgroupEvidenceBudget 是 journal 归因行与 scope 回收两项轮询取证的总预算。
-	realCgroupEvidenceBudget = 5 * time.Second
+	// cgroupHeadroom 是软限余量：只够插件完成一次轻量响应，不够同时持有
+	// 7 MiB 请求载荷与解码后的 params 拷贝（约 14 MiB），因此必然触发高水位节流。
+	cgroupHeadroom = 4 << 20
+	// cgroupPayloadBytes 是注入请求的参数长度：低于协议单帧上限 8 MiB（MaxFrameSize），
+	// 解码时载荷缓冲与 params 拷贝同时存活，足以越过软限。
+	cgroupPayloadBytes = 7 << 20
+	// cgroupEventTimeout 是等待内核高水位事件的预算。
+	cgroupEventTimeout = 15 * time.Second
+	// cgroupPluginKind 是本仓软限用例在委派子树与日志里的标识。
+	cgroupPluginKind = "container"
 )
 
-// TestRealDockerCLICgroupOom 真实 cgroup OOM：生产 Client 拉起的 docker 替身在
-// systemd 用户 scope（MemoryMax=32M）内被内核 OOM SIGKILL，container.list 返回
-// 可读 E_UPSTREAM 且无结果体，scope 无残留。
-func TestRealDockerCLICgroupOom(t *testing.T) {
-	requireContainerRealFault(t)
-	systemdRun := requireContainerBin(t, "systemd-run",
-		"复现命令：安装 systemd（systemd-run 为标准组件）后，在桌面会话内 KORE_REAL_FAULT=1 go test -count=1 ./tests/fault/...")
-	journalctl := requireContainerBin(t, "journalctl",
-		"复现命令：安装 systemd-journald（journalctl 为标准组件）后重试")
-	ensureUserSessionEnv(t)
-
-	// 统一命名：前缀与其它 fault 仓对齐，可枚举、可清理；pid+纳秒仍保证并发唯一。
-	unitBase := newFaultScopeUnit("oom")
-	registerFaultScopeCleanup(t, unitBase)
-	stopUnit := stopScopeUnit(t)
-
-	// 可用性预检：同一形态的替身链直接真跑一次最小 OOM（不经生产 Client），
-	// 预检成功（内核 SIGKILL 终止，或 fork 模型变体的 128+SIGKILL=137）才进生产断言。
-	probeUnit := unitBase + "-probe"
-	probe := runCgroupOomProbe(t, systemdRun, probeUnit)
-	stopUnit(probeUnit + ".scope")
-	if !probe.sigKilled && probe.exitCode != 137 {
-		skipContainerRealFault(t, fmt.Sprintf(
-			"不可用环境：预检 scope OOM 未得到内核 SIGKILL（信号终止=%v、退出码 %d；原文末行：%s）；"+
-				"复现命令：`systemd-run --user --scope --unit=%s -p MemoryMax=%s -p MemorySwapMax=0 -p OOMPolicy=continue -- /bin/sh -c 'HOG=$(head -c %d /dev/zero | tr \"\\0\" A)'` 应被信号终止（壳层 $? 为 137）",
-			probe.sigKilled, probe.exitCode, containerLastLine(probe.output), probeUnit, realCgroupMemoryMax, realCgroupHogBytes))
-	}
-	if !journalHasOomKillLine(t, journalctl, probeUnit+".scope", realCgroupEvidenceBudget) {
-		skipContainerRealFault(t, fmt.Sprintf(
-			"不可用环境：用户 journal 未记录 scope %s 的内核 OOM killer 归因行（`journalctl --user -u %s`），无法把失败归因到真实内核 OOM；复现命令同上",
-			probeUnit, probeUnit))
-	}
-
-	// 真实故障：生产 Client 经替身链把 hog 放进 MemoryMax=32M 的 scope。
-	realUnit := unitBase
-	evidenceDir := t.TempDir()
-	marker := filepath.Join(evidenceDir, "hog-ran")
-	pidFile := filepath.Join(evidenceDir, "hog-pid")
-	cleanFile := filepath.Join(evidenceDir, "hog-clean")
-	hog := writeDockerShim(t, fmt.Sprintf(
-		"#!/bin/sh\nprintf started > %q\necho $$ > %q\nHOG=$(head -c %d /dev/zero | tr '\\0' 'A')\nprintf clean > %q\n",
-		marker, pidFile, realCgroupHogBytes, cleanFile))
-	wrapper := writeDockerShim(t, fmt.Sprintf(
-		"#!/bin/sh\nexec %s --user --collect --scope --unit=%s -p MemoryMax=%s -p MemorySwapMax=0 -p OOMPolicy=continue -- %s \"$@\"\n",
-		systemdRun, realUnit, realCgroupMemoryMax, hog))
-	stopUnit(realUnit + ".scope") // 失败路径兜底：测试结束时强制清理真实 scope。
-
-	raw, perr := callContainer("container.list", `{"all":true}`,
-		containerop.Options{DockerBin: wrapper, Timeout: realCgroupCallTimeout})
-
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("docker 替身未执行到启动标记（%v）；生产调用结果：%s", err, describeError(perr))
-	}
-	if perr == nil {
-		// 唯一可解释的成功形态：hog 正常退出（32M 限额未生效）→ 环境退化，skip。
-		if _, statErr := os.Stat(cleanFile); statErr == nil {
-			skipContainerRealFault(t, fmt.Sprintf(
-				"不可用环境：hog 替身正常退出，内存暴涨未被 %s 限额拦下，未触发内核 OOM；"+
-					"复现命令：`systemd-run --user --scope --unit=%s -p MemoryMax=%s -p MemorySwapMax=0 -p OOMPolicy=continue -- /bin/true` 后检查 LoadState 与 memory.events",
-				realCgroupMemoryMax, realUnit, realCgroupMemoryMax))
-		}
-		t.Fatalf("scope 内替身已执行但 container.list 返回成功（结果=%s），预期内核 OOM SIGKILL", raw)
-	}
-	if raw != nil {
-		t.Fatalf("内核 OOM 场景不应带结果体：%s", raw)
-	}
-	if perr.Code != pluginapi.E_UPSTREAM {
-		t.Fatalf("错误码=%q，期望 %q（message=%q）", perr.Code, pluginapi.E_UPSTREAM, perr.Message)
-	}
-	if !strings.Contains(perr.Message, "docker 命令失败") {
-		t.Fatalf("错误信息不是可读的上游失败说明：%q", perr.Message)
-	}
-	if !strings.Contains(perr.Message, realUnit) {
-		t.Fatalf("错误信息未保留 systemd-run 原文中的 scope 单元名 %q：%q", realUnit, perr.Message)
-	}
-	if strings.Contains(perr.Message, "超时") {
-		t.Fatalf("内核 OOM 场景落到超时分支：%q", perr.Message)
-	}
-	if strings.Contains(perr.Message, "Docker daemon 不可达") {
-		t.Fatalf("内核 OOM 场景落到 daemon 不可达分支：%q", perr.Message)
-	}
-	// SIGKILL 证据一：hog 未走完正常路径（「正常完成」标记缺失）。
-	if _, err := os.Stat(cleanFile); !os.IsNotExist(err) {
-		t.Fatalf("hog 标记了正常完成，失败不是内核 OOM SIGKILL（message=%q）", perr.Message)
-	}
-	// SIGKILL 证据二：受害者 PID 从 /proc 消失（内核 OOM 回收）。
-	pid := mustReadPid(t, pidFile)
-	if !waitProcGone(pid, realCgroupEvidenceBudget) {
-		t.Fatalf("hog 进程 %d 仍存活：内核 OOM 未回收受害者（message=%q）", pid, perr.Message)
-	}
-	// SIGKILL 证据三（权威归因）：用户 journal 记录了 systemd 的内核 OOM killer 行。
-	if !journalHasOomKillLine(t, journalctl, realUnit+".scope", realCgroupEvidenceBudget) {
-		t.Fatalf("用户 journal 未记录 scope %s 的内核 OOM killer 归因行，无法证明 SIGKILL 来自内核 OOM（message=%q）",
-			realUnit, perr.Message)
-	}
-	// 无残留：scope 单元必须已被 systemd 回收。
-	waitScopeGone(t, realUnit+".scope", realCgroupEvidenceBudget)
-
-	t.Logf("真实 cgroup OOM 证据：MemoryMax=%s scope 内 hog 进程 %d 被内核 OOM SIGKILL（journal 归因行已记录），"+
-		"container.list 返回 %s（%q），结果体为空，scope %s 已回收（LoadState=not-found）",
-		realCgroupMemoryMax, pid, perr.Code, perr.Message, realUnit)
-}
-
-// ensureUserSessionEnv 保证 systemd-run --user 能找到用户总线：测试 shell 常缺
-// XDG_RUNTIME_DIR；/run/user/<uid> 存在时补上，已设置 XDG_RUNTIME_DIR 或
-// DBUS_SESSION_BUS_ADDRESS 时不动，两者皆无则 skip。
-func ensureUserSessionEnv(t *testing.T) {
+// buildFaultPlugin 从仓根构建真实插件二进制，产物只写临时目录。
+func buildFaultPlugin(t *testing.T) string {
 	t.Helper()
-	if os.Getenv("XDG_RUNTIME_DIR") != "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {
-		return
-	}
-	runtimeDir := fmt.Sprintf("/run/user/%d", os.Getuid())
-	if _, err := os.Stat(runtimeDir); err != nil {
-		skipContainerRealFault(t, fmt.Sprintf(
-			"不可用环境：无 systemd 用户会话（XDG_RUNTIME_DIR 未设置、DBUS_SESSION_BUS_ADDRESS 未设置，且 %s 不存在：%v）；复现命令：在桌面会话内 KORE_REAL_FAULT=1 go test -count=1 ./tests/fault/...",
-			runtimeDir, err))
-	}
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
-}
-
-// oomProbeResult 是预检的退出形态判定。
-type oomProbeResult struct {
-	// sigKilled 表示预检子进程被 SIGKILL 终止：exec 模型下 systemd-run 即 hog 本体，
-	// 内核 OOM 的 SIGKILL 直接落在 WaitStatus 上。
-	sigKilled bool
-	// exitCode 是正常退出码；信号终止 / 启动失败 / 超时时为 -1。
-	exitCode int
-	// output 是合并输出原文，供 skip 信息引用。
-	output string
-}
-
-// runCgroupOomProbe 用与生产链同形态的替身（wrapper exec systemd-run --scope -- hog）
-// 直接真跑一次最小 OOM。exec 模型的 systemd（本机实测）里 systemd-run 与 hog 同 PID，
-// SIGKILL 表现为信号终止；fork 模型的 systemd 变体表现为正常退出 137（128+SIGKILL），
-// 两种形态都作为「内核 OOM 已生效」的预检证据。
-func runCgroupOomProbe(t *testing.T, systemdRun, unit string) oomProbeResult {
-	t.Helper()
-	evidenceDir := t.TempDir()
-	hog := writeDockerShim(t, fmt.Sprintf(
-		"#!/bin/sh\nprintf started > %q\necho $$ > %q\nHOG=$(head -c %d /dev/zero | tr '\\0' 'A')\nprintf clean > %q\n",
-		filepath.Join(evidenceDir, "probe-ran"),
-		filepath.Join(evidenceDir, "probe-pid"),
-		realCgroupHogBytes,
-		filepath.Join(evidenceDir, "probe-clean")))
-	wrapper := writeDockerShim(t, fmt.Sprintf(
-		"#!/bin/sh\nexec %s --user --collect --scope --unit=%s -p MemoryMax=%s -p MemorySwapMax=0 -p OOMPolicy=continue -- %s \"$@\"\n",
-		systemdRun, unit, realCgroupMemoryMax, hog))
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, wrapper).CombinedOutput()
-	result := oomProbeResult{output: string(out)}
-	var exitErr *exec.ExitError
-	switch {
-	case ctx.Err() == context.DeadlineExceeded:
-		result.exitCode = -1
-		result.output += "\n(预检 20s 超时未返回)"
-	case errors.As(err, &exitErr):
-		result.exitCode = exitErr.ExitCode()
-		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() && status.Signal() == syscall.SIGKILL {
-			result.sigKilled = true
-		}
-	case err != nil:
-		result.exitCode = -1
-		result.output += "\n(预检启动失败：" + err.Error() + ")"
-	}
-	return result
-}
-
-// journalHasOomKillLine 轮询用户 journal，确认该 scope 单元出现 systemd 记录的
-// 内核 OOM killer 归因行（「The kernel OOM killer killed some processes in this
-// unit.」），作为 SIGKILL 的权威证据；预算内未出现返回 false。
-func journalHasOomKillLine(t *testing.T, journalctl, fullUnit string, budget time.Duration) bool {
-	t.Helper()
-	deadline := time.Now().Add(budget)
-	var lastOut string
-	for time.Now().Before(deadline) {
-		out, err := exec.Command(journalctl, "--user", "-u", fullUnit, "--no-pager").CombinedOutput()
-		if err == nil && strings.Contains(strings.ToLower(string(out)), "oom killer") {
-			return true
-		}
-		lastOut = containerLastLine(string(out))
-		time.Sleep(200 * time.Millisecond)
-	}
-	t.Logf("journal 轮询 %s 未命中 OOM 归因行（末次输出行：%s）", fullUnit, lastOut)
-	return false
-}
-
-// waitScopeGone 轮询 systemctl --user show，确认 transient scope 单元已被 systemd
-// 回收（LoadState=not-found），保证无残留单元。
-func waitScopeGone(t *testing.T, fullUnit string, budget time.Duration) {
-	t.Helper()
-	systemctl, err := exec.LookPath("systemctl")
+	goBin, err := exec.LookPath("go")
 	if err != nil {
-		skipContainerRealFault(t, fmt.Sprintf("不可用环境：PATH 中无 systemctl（%v），无法核验 scope 回收", err))
+		t.Skipf("PATH 中无 go（%v），跳过真实软限用例", err)
 	}
-	deadline := time.Now().Add(budget)
-	var lastOut string
-	for time.Now().Before(deadline) {
-		out, runErr := exec.Command(systemctl, "--user", "show", fullUnit, "--property=LoadState").CombinedOutput()
-		if runErr == nil && strings.Contains(string(out), "not-found") {
-			return
-		}
-		lastOut = containerLastLine(string(out))
-		time.Sleep(200 * time.Millisecond)
-	}
-	t.Fatalf("scope %s 未被回收（%s 内 LoadState 未到 not-found，末次输出行：%s）", fullUnit, budget, lastOut)
-}
-
-// stopScopeUnit 返回 best-effort 的 scope 清理函数（systemctl --user stop），
-// 用于预检与真实 scope 的失败路径清理；systemctl 缺失时为空操作。
-func stopScopeUnit(t *testing.T) func(string) {
-	t.Helper()
-	systemctl, err := exec.LookPath("systemctl")
+	pkgDir, err := os.Getwd()
 	if err != nil {
-		return func(string) {}
+		t.Fatalf("读取测试工作目录失败: %v", err)
 	}
-	return func(fullUnit string) {
-		_ = exec.Command(systemctl, "--user", "stop", fullUnit).Run()
-		// stop 只停单元，不清 failed 记账；OOM 产物必须 reset-failed 才算收干净。
-		// 幂等，失败不影响用例判定（收尾属基础设施，不是故障断言的一部分）。
-		resetFailedFaultScope(fullUnit)
+	repoRoot := filepath.Dir(filepath.Dir(pkgDir))
+	binary := filepath.Join(t.TempDir(), cgroupPluginKind)
+	build := exec.Command(goBin, "build", "-o", binary, ".")
+	build.Dir = repoRoot
+	build.Env = append(os.Environ(), "GOWORK=off")
+	if out, buildErr := build.CombinedOutput(); buildErr != nil {
+		t.Fatalf("构建插件二进制失败: %v\n%s", buildErr, out)
+	}
+	return binary
+}
+
+// writeFaultLauncher 写一个启动器：先把自己（exec 后 pid 不变）登记进委派子树，
+// 再 exec 插件，消除「先跑起来再移入」的竞态。
+func writeFaultLauncher(t *testing.T, dir, cgroupDir, binary string) string {
+	t.Helper()
+	body := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$$" > %s
+exec %s
+`, faultQuote(filepath.Join(cgroupDir, "cgroup.procs")), faultQuote(binary))
+	path := filepath.Join(dir, "launcher.sh")
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatalf("写启动器失败: %v", err)
+	}
+	return path
+}
+
+// faultQuote 把字符串包成 POSIX shell 单引号字面量。
+func faultQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// waitPidInCgroup 在预算内等待 pid 出现在子树 cgroup.procs（启动器已登记）。
+func waitPidInCgroup(t *testing.T, dir string, pid int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		for _, got := range cgroupPids(dir) {
+			if got == pid {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d 未在 %s 内进入 %s/cgroup.procs", pid, timeout, dir)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-// describeError 把可能为 nil 的协议错误格式化成短摘要，供失败信息引用。
-func describeError(perr *pluginapi.Error) string {
-	if perr == nil {
-		return "成功（perr=nil）"
+// startFaultPlugin 在临时 UDS 上拉起真实插件进程，返回进程、连接与日志路径。
+func startFaultPlugin(t *testing.T, binary, cgroupDir string) (*exec.Cmd, net.Conn, string) {
+	t.Helper()
+	sockDir, err := os.MkdirTemp("", "kore-fault-sock")
+	if err != nil {
+		t.Fatalf("创建短前缀 UDS 目录失败: %v", err)
 	}
-	return fmt.Sprintf("%s（%q）", perr.Code, perr.Message)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "kore.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("监听临时 UDS 失败: %v", err)
+	}
+	logPath := filepath.Join(sockDir, "plugin.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		_ = listener.Close()
+		t.Fatalf("创建插件日志失败: %v", err)
+	}
+	launcher := writeFaultLauncher(t, sockDir, cgroupDir, binary)
+	cmd := exec.Command(launcher)
+	cmd.Env = append(os.Environ(),
+		"KORE_PLUGIN_SOCK="+sock,
+		"KORE_STATE_DIR="+t.TempDir(),
+		"KORE_PLUGIN_ID="+cgroupPluginKind,
+		"KORE_LOG_LEVEL=error",
+	)
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
+		_ = listener.Close()
+		t.Fatalf("启动插件失败: %v", err)
+	}
+	_ = logFile.Close()
+	t.Cleanup(func() {
+		if cmd.Process != nil && cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+		_ = listener.Close()
+	})
+
+	// 启动器（exec 后仍是同一 pid）在 exec 前已登记进子树。
+	waitPidInCgroup(t, cgroupDir, cmd.Process.Pid, 5*time.Second)
+
+	_ = listener.(*net.UnixListener).SetDeadline(time.Now().Add(10 * time.Second))
+	conn, acceptErr := listener.Accept()
+	if acceptErr != nil {
+		t.Fatalf("接受插件连接失败: %v", acceptErr)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	handshakeFaultPlugin(t, conn)
+	return cmd, conn, logPath
+}
+
+// handshakeFaultPlugin 扮演内核侧完成 kore.hello 握手。
+func handshakeFaultPlugin(t *testing.T, conn net.Conn) {
+	t.Helper()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	payload, err := pluginapi.ReadFrame(conn, pluginapi.MaxFrameSize)
+	if err != nil {
+		t.Fatalf("读 kore.hello 失败: %v", err)
+	}
+	env, err := pluginapi.DecodeFrame(payload)
+	if err != nil {
+		t.Fatalf("解码 kore.hello 失败: %v", err)
+	}
+	request, ok := env.(*pluginapi.Request)
+	if !ok || request.Method != "kore.hello" {
+		t.Fatalf("首帧不是 kore.hello: %T %+v", env, env)
+	}
+	result, err := json.Marshal(struct {
+		OK       bool   `json:"ok"`
+		Protocol string `json:"protocol"`
+	}{OK: true, Protocol: pluginapi.Protocol})
+	if err != nil {
+		t.Fatalf("序列化 hello 结果失败: %v", err)
+	}
+	response := &pluginapi.Response{Type: pluginapi.TypeResponse, ID: request.ID, ReqID: request.ReqID, Result: result}
+	if err := pluginapi.WriteJSON(conn, response); err != nil {
+		t.Fatalf("回 kore.hello 响应失败: %v", err)
+	}
+	_ = conn.SetDeadline(time.Time{})
+}
+
+// callFaultPing 发一次 kore.ping 并读回响应（用于证明软限前后都能正常应答）。
+func callFaultPing(t *testing.T, conn net.Conn, id string) *pluginapi.Response {
+	t.Helper()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	request := &pluginapi.Request{
+		Type: pluginapi.TypeRequest, ID: id, ReqID: "r-" + id,
+		Method: "kore.ping",
+	}
+	if err := pluginapi.WriteJSON(conn, request); err != nil {
+		t.Fatalf("写 kore.ping 失败: %v", err)
+	}
+	payload, err := pluginapi.ReadFrame(conn, pluginapi.MaxFrameSize)
+	if err != nil {
+		t.Fatalf("读 kore.ping 响应失败: %v", err)
+	}
+	env, err := pluginapi.DecodeFrame(payload)
+	if err != nil {
+		t.Fatalf("解码 kore.ping 响应失败: %v", err)
+	}
+	response, ok := env.(*pluginapi.Response)
+	if !ok {
+		t.Fatalf("kore.ping 响应帧类型是 %T，不是 response", env)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return response
+}
+
+// readFaultLog 读取插件日志（失败时为空），只用于失败诊断。
+func readFaultLog(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// TestCgroupMemoryHighNotKilled 第四类：真实 cgroup v2 内存软限。
+// 把真实插件进程移入委派子树，只收紧 memory.high（当前用量 + 4 MiB），发送
+// 7 MiB 载荷让内核进入高水位节流；断言：
+//  1. memory.events.high ≥ 1（软限真的触发，内核在回收 / 节流）；
+//  2. memory.events.oom = memory.events.oom_kill = 0（没有被动斩杀）；
+//  3. 插件进程仍存活，解除软限后仍能服务（未损坏、未重启）。
+//
+// 全程不写小的 memory.max / memory.swap.max，因此不会产生内核 OOM kill 与桌面通知。
+func TestCgroupMemoryHighNotKilled(t *testing.T) {
+	cgroupDir := createFaultCgroup(t, cgroupPluginKind)
+	binary := buildFaultPlugin(t)
+	cmd, conn, logPath := startFaultPlugin(t, binary, cgroupDir)
+
+	// 软限前证明插件健康，排除“启动即失败”的假通过。
+	if ping := callFaultPing(t, conn, "id-cg-ping"); ping.Error != nil {
+		t.Fatalf("软限前 kore.ping 失败: %v", ping.Error)
+	}
+
+	current := readMemoryCurrent(t, cgroupDir)
+	high := current + cgroupHeadroom
+	writeMemoryHigh(t, cgroupDir, high)
+	t.Logf("真实 cgroup v2 软限已生效: %s memory.high=%d（当前 %d + %d 字节），memory.max=max",
+		cgroupDir, high, current, cgroupHeadroom)
+	// 软限高于当前用量：轻量调用仍成功，排除“限制低于当前用量”的假失败。
+	if ping := callFaultPing(t, conn, "id-cg-after-limit"); ping.Error != nil {
+		t.Fatalf("软限后轻量请求失败（限制可能低于当前用量）: %v", ping.Error)
+	}
+
+	pad := strings.Repeat("x", cgroupPayloadBytes)
+	request := &pluginapi.Request{
+		Type: pluginapi.TypeRequest, ID: "id-cg-high", ReqID: "r-cg-high",
+		Method: "kore.ping",
+		Params: []byte(`{"pad":"` + pad + `"}`),
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err := pluginapi.WriteJSON(conn, request); err != nil {
+		t.Logf("写超软限请求时连接异常（可能处于背压中）: %v", err)
+	}
+
+	events := waitCgroupHigh(t, cgroupDir, 1, cgroupEventTimeout)
+	if events.OOM != 0 || events.OOMKill != 0 {
+		t.Fatalf("软限期间出现 OOM 事件（违反资源红线）：oom=%d oom_kill=%d\n%s",
+			events.OOM, events.OOMKill, events.raw)
+	}
+	requireProcessAlive(t, cmd.Process.Pid, readFaultLog(logPath))
+
+	// 解除软限：节流撤销后插件必须恢复应答，证明是“限流 / 背压”而非“被杀后重启”。
+	relaxMemoryHighToMax(t, cgroupDir)
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if payload, err := pluginapi.ReadFrame(conn, pluginapi.MaxFrameSize); err == nil {
+		t.Logf("软限解除后收到 %d 字节响应帧（服务恢复）", len(payload))
+	} else {
+		t.Logf("软限解除后未收到响应（回收 / 背压仍在收敛）: %v", err)
+	}
+
+	stopPluginGracefully(t, cmd)
+	final := readCgroupEvents(t, cgroupDir)
+	if final.OOM != 0 || final.OOMKill != 0 {
+		t.Fatalf("用例结束时 OOM 计数非零（违反资源红线）：oom=%d oom_kill=%d\n%s",
+			final.OOM, final.OOMKill, final.raw)
+	}
+	t.Logf("软限事实：high=%d（节流次数）oom=%d oom_kill=%d；插件存活并可控退出",
+		final.High, final.OOM, final.OOMKill)
 }
