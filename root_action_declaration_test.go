@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/pengtang1024/kore-plugin-container/internal/containerop"
-	"github.com/pengtang1024/kore/pkg/pluginapi"
 	"github.com/pengtang1024/kore/pkg/pluginapi/pluginapitest"
 )
 
@@ -55,14 +54,19 @@ func declaredArgv() map[string][]string {
 	return merged
 }
 
-// TestRootActionsMatchCode 锁定「声明 ↔ 代码」一一对应。
-//
-// 注：本仓 go.mod 固定的 SDK v0.5.0 尚未收录 ADR-0074/0075 的 apt/dnf 形状与
-// purge_kind 字段（本机 kore 已提交 d720287 扩展形状表）；因此 systemd 动作继续走
-// SDK ValidateRootAction，包管理动作按代码常量逐字锁定声明，待 SDK 版本跟进后
-// 再恢复全量 ValidateInfoFile 校验。这里不伪造「已过 SDK 校验」的结论。
+// TestRootActionsMatchCode 锁定「声明 ↔ 代码」一一对应，并用 SDK v0.6.2 的
+// pluginapitest.ValidateInfoFile 对 info.json 做全量声明校验：9 条 root_actions
+// 的受控形状（含 ADR-0074/0075 的 apt/dnf 容器引擎包闭集）、writes_host +
+// purge_kind=package.remove 回滚字段、method_capabilities 与 capabilities。
+// 包管理动作不再以「按代码常量逐字锁定」替代 SDK 校验。
 func TestRootActionsMatchCode(t *testing.T) {
 	info := loadDeclaredInfo(t)
+	if err := pluginapitest.ValidateInfoFile("info.json"); err != nil {
+		t.Fatalf("info.json 未通过 SDK v0.6.2 全量声明校验：%v", err)
+	}
+	if got, want := len(info.RootActions), 9; got != want {
+		t.Fatalf("root_actions 条数=%d，期望 %d（全部经 SDK 校验）", got, want)
+	}
 	if !info.RequiresRoot {
 		t.Fatal("声明了 root_actions 时必须 requires_root=true")
 	}
@@ -73,11 +77,6 @@ func TestRootActionsMatchCode(t *testing.T) {
 	if len(info.RootActions) != len(expected) {
 		t.Fatalf("info.json 声明 %d 条 root_actions，代码引用 %d 条（必须一一对应）",
 			len(info.RootActions), len(expected))
-	}
-	systemdIDs := map[string]bool{
-		containerop.RootActionSystemctlStart:   true,
-		containerop.RootActionSystemctlStop:    true,
-		containerop.RootActionSystemctlRestart: true,
 	}
 	installIDs := map[string]bool{
 		containerop.RootActionPkgAptInstall: true,
@@ -114,14 +113,6 @@ func TestRootActionsMatchCode(t *testing.T) {
 		} else if action.WritesHost || action.Target != "" || action.PurgeKind != "" {
 			t.Fatalf("%s 不应声明写宿主/回滚字段，实际 %+v", action.ID, action)
 		}
-		if systemdIDs[action.ID] {
-			if err := pluginapi.ValidateRootAction(pluginapi.RootAction{
-				ID: action.ID, Argv: action.Argv, TimeoutS: action.TimeoutS,
-				Description: action.Description, Irreversible: action.Irreversible,
-			}); err != nil {
-				t.Fatalf("systemd 声明未通过 SDK 校验：%v", err)
-			}
-		}
 	}
 	for id := range expected {
 		found := false
@@ -137,8 +128,9 @@ func TestRootActionsMatchCode(t *testing.T) {
 	}
 }
 
-// TestEnginePackageArgvDeclarations 逐字锁定包管理声明与引擎闭集；
-// 这里不调用 SDK 形状校验，原因见 TestRootActionsMatchCode 的注释。
+// TestEnginePackageArgvDeclarations 在 SDK v0.6.2 全量形状校验之外，再逐字锁定
+// 包管理声明与引擎闭集：形状/回滚字段的 SDK 校验已由 TestRootActionsMatchCode
+// 中的 pluginapitest.ValidateInfoFile 覆盖（ADR-0074/0075 的 apt/dnf 引擎包）。
 func TestEnginePackageArgvDeclarations(t *testing.T) {
 	want := map[string][]string{
 		containerop.RootActionPkgAptUpdate:    {"apt-get", "update"},
