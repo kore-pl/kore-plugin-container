@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.7 (2026-12-08)
+
+- feat(engine): 新增 `container.engine.install`（D2）：经内核 root-action 通道执行「包索引刷新 → 安装 → 回读版本」，
+  按本机发行版探测 apt-get / dnf；`dry_run=true` 只给包管理器 / 包名 / 命令 / 风险，不执行；
+  真实执行需 `confirm=true`，结果区分 `executed` 与 `verified`，回读版本未变不报成功。
+- security(engine): 包名限 ADR-0075 闭集 `docker.io | docker-ce | containerd.io`，
+  闭集外（含 podman）返回 `E_UNSUPPORTED`；装前确认未安装，已安装拒装；
+  通道缺失 `E_NEED_ROOT`，dnf 外部仓库缺包等安装失败 `E_UPSTREAM`，不伪造成功。
+- chore(root): 新增 6 条 root_actions（pkg-apt-update / pkg-apt-install / pkg-dnf-makecache /
+  pkg-dnf-install / pkg-apt-remove / pkg-dnf-remove，共 9 条 ≤20）；install 声明
+  `writes_host=true` + `target` + `purge_kind=package.remove`，成功后进 changes.jsonl 可回滚。
+- docs: `info.json` / `manifest.json` 版本 bump 0.6.6 → 0.6.7；新增方法级能力
+  `container.engine.install=system:admin`（方法数 25，命令数仍 27）。
+- test: 进程内 fake RootAction 断言 dry_run 零调用、update→install 调用序列与 id/args、
+  闭集外与 podman 拒绝、已装拒装、E_NEED_ROOT、confirm 缺失拒绝、回读版本未变不报成功。
+- scope: 本仓 dist 未重打、kore-plugins 索引未更新、UI 未改（后续卡处理）；
+  引擎卸载与跨版本迁移、容器编排（G-11）均不在本版范围。
+
 ## 0.6.6 (2026-12-04)
 
 - feat(restore): 新增 `container.restore`（D6）：镜像走 `docker image load -i`，卷走一次性 helper 容器解包；

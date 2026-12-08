@@ -1,7 +1,7 @@
 {
   "id": "container",
   "name": "容器管理插件",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -38,6 +38,7 @@
     "container.update": "system:admin",
     "container.exec": "system:admin",
     "container.engine": "system:read",
+    "container.engine.install": "system:admin",
     "container.engine.upgrade": "system:read",
     "container.engine.start": "system:admin",
     "container.engine.stop": "system:admin",
@@ -55,24 +56,95 @@
   "root_actions": [
     {
       "id": "systemctl-start",
-      "argv": ["systemctl", "start"],
+      "argv": [
+        "systemctl",
+        "start"
+      ],
       "timeout_s": 30,
-      "irreversible": false,
       "description": "启动容器引擎 systemd 单元（unit 由插件按白名单追加；受保护单元在形状层拒绝）"
     },
     {
       "id": "systemctl-stop",
-      "argv": ["systemctl", "stop"],
+      "argv": [
+        "systemctl",
+        "stop"
+      ],
       "timeout_s": 60,
-      "irreversible": false,
       "description": "停止容器引擎 systemd 单元（unit 由插件按白名单追加；会中断全部容器，需二次确认）"
     },
     {
       "id": "systemctl-restart",
-      "argv": ["systemctl", "restart"],
+      "argv": [
+        "systemctl",
+        "restart"
+      ],
       "timeout_s": 60,
-      "irreversible": false,
       "description": "重启容器引擎 systemd 单元（unit 由插件按白名单追加；需二次确认）"
+    },
+    {
+      "id": "pkg-apt-update",
+      "argv": [
+        "apt-get",
+        "update"
+      ],
+      "timeout_s": 120,
+      "description": "刷新 apt 包索引（引擎安装前置步骤）"
+    },
+    {
+      "id": "pkg-apt-install",
+      "argv": [
+        "apt-get",
+        "install",
+        "-y",
+        "--no-install-recommends"
+      ],
+      "timeout_s": 300,
+      "description": "安装容器引擎包（包名由插件按 ADR-0075 闭集追加）",
+      "writes_host": true,
+      "target": "容器引擎软件包",
+      "purge_kind": "package.remove"
+    },
+    {
+      "id": "pkg-dnf-makecache",
+      "argv": [
+        "dnf",
+        "makecache"
+      ],
+      "timeout_s": 120,
+      "description": "刷新 dnf 包索引（引擎安装前置步骤）"
+    },
+    {
+      "id": "pkg-dnf-install",
+      "argv": [
+        "dnf",
+        "install",
+        "-y"
+      ],
+      "timeout_s": 300,
+      "description": "安装容器引擎包（包名由插件按 ADR-0075 闭集追加）",
+      "writes_host": true,
+      "target": "容器引擎软件包",
+      "purge_kind": "package.remove"
+    },
+    {
+      "id": "pkg-apt-remove",
+      "argv": [
+        "apt-get",
+        "remove",
+        "-y"
+      ],
+      "timeout_s": 300,
+      "description": "卸载容器引擎包（供内核按 changes.jsonl 回滚执行；插件不提供独立卸载入口）"
+    },
+    {
+      "id": "pkg-dnf-remove",
+      "argv": [
+        "dnf",
+        "remove",
+        "-y"
+      ],
+      "timeout_s": 300,
+      "description": "卸载容器引擎包（供内核按 changes.jsonl 回滚执行；插件不提供独立卸载入口）"
     }
   ]
 }

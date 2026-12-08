@@ -84,6 +84,8 @@ func (r *Runtime) Call(method string, params json.RawMessage) (json.RawMessage, 
 		return r.callHealth(params)
 	case "engine":
 		return r.callEngine()
+	case "engine.install":
+		return r.callEngineInstall(params)
 	case "engine.upgrade":
 		return r.callEngineUpgrade()
 	case "engine.start", "engine.stop", "engine.restart":
@@ -117,7 +119,7 @@ func businessVerb(method string) (string, bool) {
 	switch verb {
 	case "list", "inspect", "logs", "start", "stop", "restart", "stats",
 		"images", "pull", "rmi", "update", "health",
-		"engine", "engine.upgrade", "engine.start", "engine.stop", "engine.restart",
+		"engine", "engine.install", "engine.upgrade", "engine.start", "engine.stop", "engine.restart",
 		"diskUsage", "backup", "backups", "restore", "backup.rotate", "backup.rotate.undo",
 		"exec", "shell", "attach":
 		return verb, true

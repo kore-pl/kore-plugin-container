@@ -317,6 +317,9 @@ type Options struct {
 	BackupDir string
 	// Maintenance 是 D6/D7 执行面；nil 时按 DockerBin / Timeout / BackupDir 构造真实实现。
 	Maintenance MaintenanceDriver
+	// EngineInstall 是引擎包安装的探测注入面（os-release / LookPath / 版本回读）；
+	// 零值走系统默认，测试注入后不触宿主包管理器。
+	EngineInstall EngineInstallConfig
 }
 
 // normalize 填充默认值。

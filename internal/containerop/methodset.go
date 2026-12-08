@@ -25,6 +25,7 @@ var methodCapabilities = map[string]string{
 	"update":  "system:admin",
 	// 引擎生命周期（D1 / D5 / D10）：读探测不需要特权，启停走内核提权通道。
 	"engine":         "system:read",
+	"engine.install": "system:admin",
 	"engine.upgrade": "system:read",
 	"engine.start":   "system:admin",
 	"engine.stop":    "system:admin",
