@@ -116,7 +116,7 @@ func (r *Runtime) callExec(raw json.RawMessage) (json.RawMessage, *pluginapi.Err
 		return nil, perr
 	}
 	if len(p.Cmd) == 0 {
-		return nil, invalid("缺少 cmd：cmd 是字符串数组，逐项作为参数传递（不经过 shell）")
+		return nil, invalid("缺少 cmd：请提供字符串数组，逐项作为参数传递（不经过 shell）")
 	}
 	if reason := deniedExecCommand(p.Cmd); reason != "" {
 		return nil, reasonError(pluginapi.E_UNSUPPORTED, reason, ExecReasonDenylist)

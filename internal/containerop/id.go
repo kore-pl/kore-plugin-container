@@ -23,10 +23,10 @@ var hex12RE = regexp.MustCompile(`^[0-9a-f]{12}$`)
 // ValidateID 校验容器标识形状；不访问 daemon、不执行任何运行时调用。
 func ValidateID(raw string) *pluginapi.Error {
 	if raw == "" {
-		return invalid("容器标识不能为空")
+		return invalid("容器标识不能为空，请填写容器名或 ID")
 	}
 	if !containerIDRE.MatchString(raw) {
-		return invalid("容器标识非法：须匹配 ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$（拒绝空白、斜杠、分号、$() 等注入字符，且不得以 - 开头）")
+		return invalid("容器标识非法，请填写字母或数字开头的容器名或 ID：须匹配 ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$（拒绝空白、斜杠、分号、$() 等注入字符，且不得以 - 开头）")
 	}
 	return nil
 }
@@ -52,13 +52,13 @@ var imageRefRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
 // ValidateImageRef 校验镜像引用形状；不访问网络、不触达 docker。
 func ValidateImageRef(raw string) *pluginapi.Error {
 	if raw == "" {
-		return invalid("镜像引用不能为空")
+		return invalid("镜像引用不能为空，请填写镜像名称")
 	}
 	if len(raw) > MaxImageRefLen {
 		return invalid(fmt.Sprintf("镜像引用过长（上限 %d 字符）", MaxImageRefLen))
 	}
 	if !imageRefRE.MatchString(raw) {
-		return invalid("镜像引用非法：须以字母或数字开头，仅含字母数字与 . _ / : @ -（拒绝空白、引号、$() 与 - 开头）")
+		return invalid("镜像引用非法，请改为以字母或数字开头、仅含字母数字与 . _ / : @ - 的镜像引用（拒绝空白、引号、$() 与 - 开头）")
 	}
 	return nil
 }

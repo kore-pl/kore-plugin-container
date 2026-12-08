@@ -51,10 +51,10 @@ var volumeNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$`)
 func ValidateVolumeName(raw string) *pluginapi.Error {
 	name := strings.TrimSpace(raw)
 	if name == "" {
-		return invalid("卷名不能为空")
+		return invalid("卷名不能为空，请填写以字母数字开头的卷名")
 	}
 	if !volumeNameRE.MatchString(name) {
-		return invalid("卷名 " + raw + " 不合法：只允许字母数字开头、含 _ . - 的 1–255 位名称")
+		return invalid("卷名不合法，请改为以字母数字开头、含 _ . - 的 1–255 位名称: " + raw)
 	}
 	return nil
 }

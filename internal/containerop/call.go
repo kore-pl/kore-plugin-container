@@ -409,12 +409,12 @@ func (r *Runtime) callBackup(raw json.RawMessage) (json.RawMessage, *pluginapi.E
 			return nil, perr
 		}
 	default:
-		return nil, invalid("未知备份类型 " + p.Kind + "：只允许 image / volume")
+		return nil, invalid("未知备份类型，请选择 image 或 volume 后重试: " + p.Kind)
 	}
 	helper := strings.TrimSpace(p.HelperImage)
 	if helper != "" {
 		if perr := ValidateImageRef(helper); perr != nil {
-			return nil, invalid("helper_image 不合法：" + perr.Message)
+			return nil, invalid("helper_image 不合法，请检查镜像引用后重试: " + perr.Message)
 		}
 	}
 	if !p.Confirm {
@@ -445,7 +445,7 @@ func (r *Runtime) callRestore(raw json.RawMessage) (json.RawMessage, *pluginapi.
 			return nil, perr
 		}
 	default:
-		return nil, invalid("未知恢复类型 " + p.Kind + "：只允许 image / volume")
+		return nil, invalid("未知恢复类型，请选择 image 或 volume 后重试: " + p.Kind)
 	}
 	if file == "" {
 		return nil, invalid("file 不能为空：请用 container.backups 返回的 file 路径")
@@ -453,7 +453,7 @@ func (r *Runtime) callRestore(raw json.RawMessage) (json.RawMessage, *pluginapi.
 	helper := strings.TrimSpace(p.HelperImage)
 	if helper != "" {
 		if perr := ValidateImageRef(helper); perr != nil {
-			return nil, invalid("helper_image 不合法：" + perr.Message)
+			return nil, invalid("helper_image 不合法，请检查镜像引用后重试: " + perr.Message)
 		}
 	}
 	if !p.Confirm {
@@ -476,7 +476,7 @@ func (r *Runtime) callBackupRotate(raw json.RawMessage) (json.RawMessage, *plugi
 	}
 	kind := strings.ToLower(strings.TrimSpace(p.Kind))
 	if kind != "" && kind != BackupKindImage && kind != BackupKindVolume {
-		return nil, invalid("未知轮转类型 " + p.Kind + "：只允许 image / volume，留空表示两者都轮转")
+		return nil, invalid("未知轮转类型，请选择 image 或 volume，留空表示两者都轮转后重试: " + p.Kind)
 	}
 	if p.Keep < MinRotateKeep || p.Keep > MaxRotateKeep {
 		return nil, invalid(fmt.Sprintf("keep 必须在 %d..%d 之间", MinRotateKeep, MaxRotateKeep))
@@ -541,7 +541,7 @@ func (r *Runtime) callEngineAction(action string, raw json.RawMessage) (json.Raw
 		unit = DefaultDockerUnit
 	}
 	if !EngineUnitAllowed[unit] {
-		return nil, invalid("不支持的引擎单元 " + unit + "：只允许 docker / docker.service / containerd / containerd.service")
+		return nil, invalid("不支持的引擎单元，请选择 docker / docker.service / containerd / containerd.service 后重试: " + unit)
 	}
 	if action != "start" && !p.Confirm {
 		return nil, invalid(action + " 会中断所有运行中的容器，需要二次确认：请传 confirm=true 后重试")
@@ -640,10 +640,10 @@ func decodeParams(raw json.RawMessage, target any) *pluginapi.Error {
 		return nil
 	}
 	if trimmed[0] != '{' {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为 JSON 对象后重试")
 	}
 	if err := json.Unmarshal(trimmed, target); err != nil {
-		return invalid("params 解析失败: " + err.Error())
+		return invalid("params 解析失败，请检查 JSON 格式后重试: " + err.Error())
 	}
 	return nil
 }
