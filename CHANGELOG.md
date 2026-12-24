@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.8] - 2026-12-24
+
+- 抬 `requires_kore` 上界至 `<0.3.0`，兼容内核 0.2.0；按 RELEASE.md §1 因 `info.json` 改变 dist sha 做 patch bump
+
 ## 0.6.7 (2026-12-08)
 
 - feat(engine): 新增 `container.engine.install`（D2）：经内核 root-action 通道执行「包索引刷新 → 安装 → 回读版本」，
